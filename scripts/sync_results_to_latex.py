@@ -97,9 +97,27 @@ def _format_scalar(val: Any, spec: Optional[dict] = None) -> str:
     if isinstance(val, int):
         return str(val)
     if isinstance(val, float):
-        if spec and isinstance(spec.get("decimals"), int) and spec["decimals"] >= 0:
+        if (
+            spec
+            and isinstance(spec.get("decimals"), int)
+            and not isinstance(spec.get("decimals"), bool)
+            and spec["decimals"] >= 0
+        ):
             return f"{val:.{spec['decimals']}f}"
-        return f"{val:g}"
+        if val == 0.0:
+            return "0"
+        av = abs(val)
+        if av < 1e-3 or av >= 1e7:
+            return f"{val:.3g}"
+        if av >= 100.0:
+            s = f"{val:.2f}"
+        elif av >= 1.0:
+            s = f"{val:.3f}"
+        else:
+            s = f"{val:.4f}"
+        if "." in s:
+            s = s.rstrip("0").rstrip(".")
+        return "0" if s in ("-0", "") else s
     return _escape_latex_value(str(val))
 
 
@@ -265,8 +283,18 @@ def _parse_numeric_string(raw: str) -> Tuple[Optional[float], int]:
     return float(num_s), dec
 
 
+_SCALE_SUFFIXES: Dict[str, Tuple[float, int]] = {
+    "k": (1e3, 3),
+    "M": (1e6, 6),
+    "B": (1e9, 9),
+}
+
+
 def _numbers_match(reported_val: float, reported_dec: int, target_val: float) -> bool:
     """Strict rounding-aware equality: reported value must match target rounded to `reported_dec`."""
+    # Prevent scaled tokens (e.g. 0.0k) from falsely matching small unscaled metrics
+    if reported_dec < 0 and abs(target_val) < 100.0:
+        return False
     # Prevent bare prose integers (e.g. 'Section 4' or '0') from false-matching non-integer decimal metrics
     if reported_dec == 0 and abs(target_val) < 100.0 and abs(target_val - round(target_val)) > 1e-3:
         return False
@@ -275,7 +303,7 @@ def _numbers_match(reported_val: float, reported_dec: int, target_val: float) ->
 
 
 def _extract_numeric_tokens(text: str) -> List[Tuple[float, int, str]]:
-    """Extract numeric tokens (value, decimals, raw) from LaTeX prose/table text."""
+    """Extract numeric tokens (value, decimals, raw) from LaTeX prose/table text, including k/M/B scaling."""
     cleaned = re.sub(r"\\(?:fontsize|setlength|addtolength|rule)\*?(?:\[[^\]]*\])?\{[^}]*\}\{[^}]*\}", " ", text)
     cleaned = re.sub(
         r"\\(?:label|ref|eqref|cite|includegraphics|definecolor|geometry|fontsize|vspace|hspace|setlength|linespread|needspace)\*?(?:\[[^\]]*\])?\{[^}]*\}",
@@ -295,11 +323,19 @@ def _extract_numeric_tokens(text: str) -> List[Tuple[float, int, str]]:
     for _ in range(2):
         cleaned = re.sub(rf"(\d%?\$?)\s*(?:--|{en_dash})\s*(\$?\d)", r"\1 \2", cleaned)
     found: List[Tuple[float, int, str]] = []
-    for m in re.finditer(r"(?<![A-Za-z0-9_.])(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?)(%?)", cleaned):
+    token_re = re.compile(
+        r"(?<![A-Za-z0-9_.])(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?)(%|(?:[kMB])(?![A-Za-z0-9_]))?"
+    )
+    for m in token_re.finditer(cleaned):
         raw_num = m.group(1)
+        suffix = m.group(2) or ""
         val, dec = _parse_numeric_string(raw_num)
         if val is not None:
-            found.append((val, dec, raw_num + m.group(2)))
+            if suffix in _SCALE_SUFFIXES:
+                mult, exp = _SCALE_SUFFIXES[suffix]
+                found.append((val * mult, dec - exp, raw_num + suffix))
+            else:
+                found.append((val, dec, raw_num + suffix))
     return found
 
 
@@ -664,11 +700,24 @@ def verify_numeric_consistency(
                                 if nv not in vals:
                                     vals.append(nv)
 
+    def _unscaled_token(traw: str) -> Optional[Tuple[float, int]]:
+        if traw and traw[-1] in _SCALE_SUFFIXES:
+            uv, ud = _parse_numeric_string(traw[:-1])
+            if uv is not None:
+                return uv, ud
+        return None
+
     def _present_in(target_val: float, token_list: List[Tuple[float, int, str]]) -> bool:
-        if any(_numbers_match(tv, td, target_val) for tv, td, _ in token_list):
-            return True
-        if target_val < 0 and any(_numbers_match(tv, td, abs(target_val)) for tv, td, _ in token_list):
-            return True
+        for tv, td, traw in token_list:
+            if _numbers_match(tv, td, target_val):
+                return True
+            if target_val < 0 and _numbers_match(tv, td, abs(target_val)):
+                return True
+            unsc = _unscaled_token(traw)
+            if unsc is not None:
+                uv, ud = unsc
+                if _numbers_match(uv, ud, target_val) or (target_val < 0 and _numbers_match(uv, ud, abs(target_val))):
+                    return True
         return False
 
     matched_count = 0
@@ -749,25 +798,47 @@ def verify_numeric_consistency(
                                 all_res_vals.append(nv)
 
     def _is_significant_metric(val: float, dec: int, raw: str) -> bool:
-        if dec >= 1 or raw.endswith("%"):
+        if dec >= 1 or raw.endswith("%") or (raw and raw[-1] in _SCALE_SUFFIXES):
             return True
         if abs(val) >= 100 and not (1900 <= val <= 2100):
             return True
         return False
 
-    def _backed_by_results(val: float, dec: int) -> bool:
-        return any(
+    def _backed_by_results(val: float, dec: int, raw: str = "") -> bool:
+        if any(
             _numbers_match(val, dec, rv) or (rv < 0 and _numbers_match(val, dec, abs(rv)))
             for rv in all_res_vals
-        )
+        ):
+            return True
+        unsc = _unscaled_token(raw)
+        if unsc is not None:
+            uv, ud = unsc
+            if any(
+                _numbers_match(uv, ud, rv) or (rv < 0 and _numbers_match(uv, ud, abs(rv)))
+                for rv in all_res_vals
+            ):
+                return True
+        return False
+
+    def _backed_by_body(val: float, dec: int, raw: str = "") -> bool:
+        if _present_in(val, body_tokens):
+            return True
+        if any(_numbers_match(val, dec, bv) or (bv < 0 and _numbers_match(val, dec, abs(bv))) for bv, _, _ in body_tokens):
+            return True
+        unsc = _unscaled_token(raw)
+        if unsc is not None:
+            uv, ud = unsc
+            if _present_in(uv, body_tokens) or any(_numbers_match(uv, ud, bv) for bv, _, _ in body_tokens):
+                return True
+        return False
 
     unbacked_summary: List[str] = []
     if summary_txt and body_tokens:
         for sv, sd, sraw in summary_tokens:
             if not _is_significant_metric(sv, sd, sraw):
                 continue
-            in_body = _present_in(sv, body_tokens)
-            in_res = _backed_by_results(sv, sd)
+            in_body = _backed_by_body(sv, sd, sraw)
+            in_res = _backed_by_results(sv, sd, sraw)
             if not in_body and not in_res:
                 unbacked_summary.append(sraw)
     if unbacked_summary:
@@ -780,8 +851,8 @@ def verify_numeric_consistency(
         for mv, md, mraw in memo_tokens:
             if not _is_significant_metric(mv, md, mraw):
                 continue
-            in_body = _present_in(mv, body_tokens)
-            in_res = _backed_by_results(mv, md)
+            in_body = _backed_by_body(mv, md, mraw)
+            in_res = _backed_by_results(mv, md, mraw)
             if not in_body and not in_res:
                 unbacked_memo.append(mraw)
     if unbacked_memo:

@@ -40,7 +40,6 @@
 
 % --- Tune 12pt mcmthesis Page 1 Summary Sheet So 420-520 Words + Keywords Fit on Page 1 ---
 \makeatletter
-\@ifundefined{MCM@opt@tstyle}{}{\def\MCM@opt@tstyle{\color{ComapRed}\bfseries}}
 \patchcmd{\makesheet}{\vspace*{-5pc}}{\vspace*{-5.4pc}}{}{}
 \patchcmd{\makesheet}{\\[2.8pc]}{\\[0.8pc]}{}{}
 \patchcmd{\makesheet}{\\[2.8pc]}{\\[0.8pc]}{}{}
@@ -123,7 +122,7 @@
 }
 
 % --- Paper Title (Printed on Summary Sheet when titleinsheet=true; Pure Black) ---
-\title{\color{black}\bfseries Concise Domain and Method Title}
+\title{\bfseries Concise Domain and Method Title}
 
 \begin{document}
 

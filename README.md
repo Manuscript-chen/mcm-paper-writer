@@ -1,28 +1,46 @@
-# mcm-paper-writer
+# mcm-paper-writer (v9.1)
 
-Year-agnostic, COMAP Outstanding-grade Agent Skill for end-to-end MCM/ICM mathematical modeling, scientific visualization, LaTeX typesetting, editable native-OMML Word draft export, and automated judge-perspective verification across Problems A, B, C, D, E, and F.
+Year-agnostic, COMAP Outstanding-grade Agent Skill for end-to-end MCM/ICM mathematical modeling, scientific visualization, canonical `mcmthesis` LaTeX typesetting, editable native-OMML Word draft export, and automated judge-perspective verification across Problems A, B, C, D, E, and F.
 
 ## End-to-End 7-Stage Pipeline
 
-1. **Stage 1 — Primary Literature & Temporal Grounding (`verified_refs.json`)**: Zero fabricated citations, explicit `knowledge_gaps[]`, `key_fact_verified` per source, and automated `contest_year` temporal & event-date attribution checks.
+1. **Stage 1 — Primary Literature & Pre-Contest Temporal Grounding (`verified_refs.json`)**: Zero fabricated citations, explicit `knowledge_gaps[]`, `key_fact_verified` per source, and automated `--contest-year` + `--contest-month` temporal & event-date attribution checks so post-contest same-year releases are never cited.
 2. **Stage 2 — Deep Problem Analysis (`artifacts/02_problem_analysis.md`)**: Subtask dependency DAG, implicit constraints, data-structure audit, and anti-leakage rules before equations or code.
-3. **Stage 3 — Mathematical Modeling & Symbol Registry (`artifacts/symbol_registry.json`)**: Paired assumptions, globally unique notation, base-rate/denominator compatibility checks, zero orphaned equations, and explicit parameterization of regime-separating constants.
-4. **Stage 4 — Reproducible Solver, Downstream-KPI Verification & Honest Sensitivity (`results.json`)**: Fixed RNG seed, `empirical | simulated | projected` provenance tags, `verification_checks` linking active parameters to downstream headline KPIs, AST tautology checks, and full exogenous-multiplier OAT & Monte Carlo sweeps.
+3. **Stage 3 — Mathematical Modeling & Symbol Registry (`artifacts/symbol_registry.json`)**: Paired assumptions, globally unique notation, base-rate and conserved-domain continuation compatibility, inverse-scale physical mapping for normalized states, zero orphaned equations, and explicit parameterization of regime-separating constants.
+4. **Stage 4 — Reproducible Solver, Signed KPI Verification & Solver-Parity Sensitivity (`results.json`)**: Fixed RNG seed, `empirical | simulated | projected` provenance tags, signed `expected_sign` (`"+" | "-"`) downstream-KPI `verification_checks`, AST tautology checks, structurally independent validation simulators, cross-sweep solver parity (`dt`, CFL `< 1`, `t_max`, `>= 95%` completion), and empirically verified MC switch boundaries (`P(challenger_wins | claimed_region) > 50%`).
 5. **Stage 5 — Dual-Track Visuals (`auto` & `human` Modes)**:
-   - **Track A (Data Plots)**: 600-DPI color and grayscale Matplotlib plots via `scripts/mcm_mpl_kit.py` + native vector `.svg`/`.pptx` bundles via `scripts/export_editable_bundle.py`.
-   - **Track B (Schematics)**: Flat-matte SVG workflows via `scripts/mcm_svg_kit.py` and read-only `SciFigureStudio` catalog curation (`templates_pub.json`, `lucide_pro.json`, `specimens_pro.json`, `photos_cc0.json`) with cryptographic `drafts/refs/ref_provenance.json` (zero fake local stubs).
+   - **Track A (Data Plots)**: 600-DPI color and grayscale Matplotlib plots via `scripts/mcm_mpl_kit.py` + native vector `.svg`/`.pptx` bundles via `scripts/export_editable_bundle.py`, enforcing `<= 100%` bounded percentage y-axes, `>= 3 px` bar-label wall clearance, inner-axis text containment, and full multi-year seasonal band shading.
+   - **Track B (Schematics)**: Flat-matte SVG workflows via `scripts/mcm_svg_kit.py` (separated opposing ports, invisible zero-radius ray waypoints, circular-node rim clearance) and read-only `SciFigureStudio` catalog curation (`templates_pub.json`, `lucide_pro.json`, `specimens_pro.json`, `photos_cc0.json`) with cryptographic `drafts/refs/ref_provenance.json` (zero fake local stubs).
    - **Judge-Eye Visual Auditor**: `scripts/render_and_audit_figure.py` catches legend-over-curve/bar/scatter occlusion, grouped-bar value-label grazing/overflow, text-vs-spine/tick collisions, schematic arrow-rim pileups, font-floor violations (`>= 7.0 pt`), and grayscale contrast collapse.
-6. **Stage 6 — Fixed-Template LaTeX/PDF + Native-OMML Editable Word Draft**:
-   - Canonical official template: `templates/mcm_paper_mcmthesis.tex` (`mcmthesis`, Option 1 pure-black typography with COMAP red strictly on Page 1 Problem & Team Control Number; `templates/mcm_paper.tex` kept as offline fallback).
+6. **Stage 6 — Canonical `mcmthesis` LaTeX/PDF + Clean Native-OMML Word Draft**:
+   - Canonical official template: `templates/mcm_paper_mcmthesis.tex` (`mcmthesis`, Option 1 pure-black typography with COMAP red strictly on Page 1 Problem & Team Control Number; `templates/mcm_paper.tex` kept as offline fallback) with `--max-main-pages` sub-25 cap support, rendered PDF equation-tag wrap and non-float body-prose float-only page detectors, and a Tier-1 **Zero Meta-Pipeline Leakage Gate** enforcing 100% in-character contest-weekend voice.
    - Automated macro sync (`scripts/sync_results_to_latex.py`) locks numbers across Summary Sheet, Body/Tables, Figures, and Closing Memo.
-   - Native Word `.docx` draft (`scripts/export_docx_draft.py` + `scripts/latex_to_omml.py`) emits editable ECMA-376 `<m:oMathPara>` display equations and inline `<m:oMath>` equations in pure black (`0` blue XML theme colors).
-7. **Stage 7 — Mandatory Adversarial Self-Audit & Revision Loop**: Pre-submission audit checking code-to-equation parity, base-rate integrity, temporal bounds, zoomed color/grayscale visual inspection, and native OMML XML before final delivery.
+   - Clean native Word `.docx` draft (`scripts/export_docx_draft.py` + `scripts/latex_to_omml.py`) emits editable ECMA-376 `<m:oMathPara>` display equations and inline `<m:oMath>` equations in pure black (`blue_xml = 0`, zero title color-arg leaks, decoded European/Scandinavian TeX diacritics, and math-safe `algorithm2e` splits).
+7. **Stage 7 — Mandatory Two-Pass Adversarial Self-Audit & Repair Loop**: Direct numerical spot-check of printed LaTeX equations against executed solver outputs, verbatim code-to-manuscript parameter/matrix/bound audit, signed monotonicity & switch-boundary audit, temporal bounds, zoomed color+grayscale figure inspection, and native OMML XML verification before final delivery.
+
+## Blind Validation Benchmark (27 Unique Unseen Problems, Tracks A–F)
+
+Every blind validation paper is scored independently by a blind COMAP Red-Team reviewer across four weighted dimensions (Problem Fidelity `0.25`, Mathematical Rigor `0.35`, Numerical & Visual Integrity `0.25`, Persuasive Clarity `0.15`); any unresolved High defect blocks `PASS`.
+
+| Blind Cohort | Scope & Tracks | Build & Native OMML (`blue_xml = 0`) | Blind Red-Team Verdict | Mean Score (`/ 100`) |
+| :--- | :--- | :---: | :--- | :---: |
+| **Prior Unseen Waves** | `n = 15` unseen problems across Tracks A–F (v8.1–v8.2) | `14 / 15` Build + `.docx` | `14` `CONDITIONAL_PASS`, `1` `FAIL` | `73.11 -> 77.94` |
+| **Batch 3A (v9.0 Remediation)** | `n = 4` (Tracks A, C, E, F; `mcmthesis` migration) | **`4 / 4 (100%)`** (`14–29 oMathPara`, `423–1,015 oMath`) | **`4 / 4 (100%) PASS`** (`0` High; **`+16.94 pts`** vs. prior `74.26 / 0% PASS`) | **`91.20`** |
+| **Batch 3B (v9.0 Brand-New Unseen)** | `n = 8` (Tracks A, B, C×2, D×2, E, F; two-pass repair) | **`8 / 8 (100%)`** (`13–22 oMathPara`, `434–744 oMath`) | **`3 / 8 (37.5%)` Immediate `PASS`** (`0` High: A `90.55`, C `90.15`, F `89.80`); `5 / 8` `CONDITIONAL_PASS` (`1–2` High: `77.40–88.45`); **`0` `FAIL`** | **`84.54`** |
+| **Combined v9.0 Cohort** | **`n = 12`** (`27` cumulative unique unseen A–F problems) | **`12 / 12 (100%)`** | **`7 / 12 (58.3%) PASS`**, `5` `CONDITIONAL_PASS`, **`0` `FAIL`** | **`86.76`** |
+
+### v9.1 New Deterministic Gates (Closing Batch 3B Root Causes)
+- **Code-to-Equation Numerical Spot-Check**: Stage 7 evaluates printed LaTeX equations directly against executed solver outputs and verifies parameter vectors/matrices, regime flags, and MC sampling bounds verbatim.
+- **Signed Physical Monotonicity & Inverse-Scale Sanity**: `active_parameter_tests` requires `expected_sign` (`"+" | "-"`); normalized `z in [0,1]` states are inverse-mapped to real-world units across all reported scenarios.
+- **Cross-Sweep Solver Parity & Independent Simulators**: OAT/MC loops match main-solver `dt`, CFL `< 1`, `t_max`, and `>= 95%` completion; validation simulators prohibit topology/policy-ID branches.
+- **Verified Switch Boundaries & Conserved-Domain Accounting**: Crossover rules require empirical `P(challenger_wins | claimed_region) > 50%`, baseline-simplex slices, Rank #1 vs. top-challenger plots, and continuation costs across variable-length designs.
+- **Zero Meta-Pipeline Leakage, Pre-Contest Month & Sub-25 Cap**: Tier-1 enforcement of 100% in-character contest voice, `--contest-month` cutoff, `--max-main-pages` limit, clean OMML diacritics/titles/algorithms, and rendered PDF tag-wrap/float-only detectors.
 
 ## Quick Start Commands
 
 ```bash
-# 1. Validate Stages 1-4 structured artifacts, downstream KPIs, AST tautologies, and temporal bounds
-python scripts/validate_stage_artifacts.py <project_dir> --strict-all --contest-year <YYYY>
+# 1. Validate Stages 1-4 structured artifacts, signed KPIs, AST tautologies, and pre-contest temporal bounds
+python scripts/validate_stage_artifacts.py <project_dir> --strict-all --contest-year <YYYY> --contest-month <1-12>
 
 # 2. Plan & curate authentic Track B schematic references (auto | human mode)
 python scripts/scifigure_bridge.py --workdir <project_dir> --fig-stem fig1_workflow \
@@ -34,7 +52,8 @@ python scripts/render_and_audit_figure.py figures/editable/fig1.svg figures/fina
 
 # 4. One-click build: validate -> macro sync -> SVG/PNG audit -> pdflatex (x2) -> contact sheet -> full audit -> OMML .docx
 python scripts/build_mcm_paper.py --workdir <project_dir> --tex paper.tex --track A \
-  --template mcmthesis --figure-mode auto --results results.json --expect-memo
+  --template mcmthesis --figure-mode auto --results results.json \
+  --max-main-pages 25 --contest-month <1-12> --expect-memo
 
 # 5. Audit skill purity (zero CJK, zero leaked years/paths, doc-length caps, API integrity)
 python scripts/audit_skill_purity.py .

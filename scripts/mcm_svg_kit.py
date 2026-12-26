@@ -153,17 +153,43 @@ class NodeRef:
     font_size: float = 16.5
     bold_first: bool = True
 
-    def anchor(self, side: str) -> Tuple[float, float]:
-        cx, cy = self.x + self.w / 2.0, self.y + self.h / 2.0
+    @property
+    def cx(self) -> float:
+        return self.x + self.w / 2.0
+
+    @property
+    def cy(self) -> float:
+        return self.y + self.h / 2.0
+
+    def port(self, side: str = "center", offset: float = 0.0) -> Tuple[float, float]:
+        """Return (x, y) port on a node face with optional lateral shift (offset in px)."""
+        cx, cy = self.cx, self.cy
+        off = float(offset)
+        if self.kind == "circle" and self.w > 0.0 and off != 0.0:
+            r = self.w / 2.0
+            clamped = max(-r * 0.92, min(r * 0.92, off))
+            chord = math.sqrt(max(0.0, r * r - clamped * clamped))
+            if side == "top":
+                return (cx + clamped, cy - chord)
+            if side == "bottom":
+                return (cx + clamped, cy + chord)
+            if side == "left":
+                return (cx - chord, cy + clamped)
+            if side == "right":
+                return (cx + chord, cy + clamped)
+            return (cx, cy)
         if side == "top":
-            return (cx, self.y)
+            return (cx + off, self.y)
         if side == "bottom":
-            return (cx, self.y + self.h)
+            return (cx + off, self.y + self.h)
         if side == "left":
-            return (self.x, cy)
+            return (self.x, cy + off)
         if side == "right":
-            return (self.x + self.w, cy)
+            return (self.x + self.w, cy + off)
         return (cx, cy)
+
+    def anchor(self, side: str = "center", offset: float = 0.0) -> Tuple[float, float]:
+        return self.port(side, offset=offset)
 
 
 class MCMDiagramCanvas:
@@ -527,6 +553,17 @@ class MCMDiagramCanvas:
         self.records.append({"id": nid, "kind": "circle", "x": cx - r, "y": cy - r, "w": 2 * r, "h": 2 * r, "lines": [label] if label else [], "fill": fl, "stroke": st, "stroke_w": 1.8, "font_size": 15.6})
         return ref
 
+    def add_waypoint(self, x: float, y: float, name: str = "") -> NodeRef:
+        """Zero-radius invisible routing/ray-tip anchor emitting NO visible <circle> or <rect>."""
+        fx, fy = float(x), float(y)
+        nid = name.strip() if (name and name.strip()) else self._next_id("wp")
+        marker = f'<g id="{escape(nid)}" data-kind="waypoint" data-cx="{fx:.1f}" data-cy="{fy:.1f}"/>'
+        self.nodes_svg.append(marker)
+        self.grouped_svg.append(marker)
+        ref = NodeRef(nid, "waypoint", fx, fy, 0.0, 0.0, [], "none", "none", 0.0, False, 0.0, False)
+        self.nodes[nid] = ref
+        return ref
+
     # --- Layer 3: Center-Aligned Straight / Orthogonal / Curved Arrows ---
     def add_arrow_pts(self, p1: Tuple[float, float], p2: Tuple[float, float], tier: str = "normal",
                       label: str = "", label_offset: Tuple[float, float] = (0.0, -8.0),
@@ -555,9 +592,10 @@ class MCMDiagramCanvas:
 
     def add_arrow(self, src: NodeRef, dst: NodeRef, src_side: str = "right", dst_side: str = "left",
                   tier: str = "normal", label: str = "", elbow: Optional[str] = None,
-                  label_offset: Tuple[float, float] = (0.0, -8.0)) -> None:
-        x1, y1 = src.anchor(src_side)
-        x2, y2 = dst.anchor(dst_side)
+                  label_offset: Tuple[float, float] = (0.0, -8.0),
+                  src_offset: float = 0.0, dst_offset: float = 0.0) -> None:
+        x1, y1 = src.port(src_side, offset=src_offset)
+        x2, y2 = dst.port(dst_side, offset=dst_offset)
         if elbow is None:
             self.add_arrow_pts((x1, y1), (x2, y2), tier=tier, label=label, label_offset=label_offset, src_id=src.node_id, dst_id=dst.node_id)
             return
@@ -619,7 +657,7 @@ class MCMDiagramCanvas:
 
             def _hits_node(cx_t: float, cy_t: float) -> bool:
                 for nd in self.nodes.values():
-                    if nd.kind == "plate":
+                    if nd.kind in ("plate", "waypoint"):
                         continue
                     if (cx_t + hw > nd.x - 4.0 and cx_t - hw < nd.x + nd.w + 4.0 and
                             cy_t + hh > nd.y - 4.0 and cy_t - hh < nd.y + nd.h + 4.0):

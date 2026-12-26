@@ -188,6 +188,13 @@ def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_w
 
         if tag in ("radialGradient", "linearGradient", "feDropShadow"):
             issues["gloss_gradients"].append(f"<{tag}>")
+        elif tag == "g" and dkind == "waypoint":
+            try:
+                wcx = float(elem.attrib.get("data-cx", "0"))
+                wcy = float(elem.attrib.get("data-cy", "0"))
+                shapes.append(("circle", wcx, wcy, 0.0, 0.0, wcx, wcy, 0.0))
+            except ValueError:
+                pass
         elif tag == "rect" and not is_graphic:
             try:
                 x = float(elem.attrib.get("x", "0"))
@@ -504,6 +511,9 @@ def render_svg_to_png(
                 const zoneBorderHits = [];
                 const barLabelHits = [];
                 const spineHits = [];
+                const axisIssues = [];
+                const portCollisions = [];
+                const circleRimHits = [];
                 if (!isMplSvg) {
                     for (let i = 0; i < boxes.length; i++) {
                         for (let j = i + 1; j < boxes.length; j++) {
@@ -541,6 +551,105 @@ def render_svg_to_png(
                                         lineHits.push(b.txt);
                                     }
                                 }
+                            }
+                        }
+                    }
+                    // Opposing-arrow / enter-vs-exit identical-port collision check
+                    const connEls = Array.from(svg.querySelectorAll('path[marker-end], path[marker-start], line[marker-end], line[marker-start]'))
+                        .filter(el => !el.closest('defs') && el.getAttribute('data-role') !== 'axis');
+                    const conns = [];
+                    for (const el of connEls) {
+                        const ctm = el.getScreenCTM ? el.getScreenCTM() : svgCtm;
+                        if (!ctm) continue;
+                        const toScr = (x, y) => [x * ctm.a + y * ctm.c + ctm.e, x * ctm.b + y * ctm.d + ctm.f];
+                        let p0 = null, p1 = null, t0 = null, t1 = null;
+                        if (el.tagName.toLowerCase() === 'line') {
+                            const x1 = parseFloat(el.getAttribute('x1') || '0');
+                            const y1 = parseFloat(el.getAttribute('y1') || '0');
+                            const x2 = parseFloat(el.getAttribute('x2') || '0');
+                            const y2 = parseFloat(el.getAttribute('y2') || '0');
+                            p0 = toScr(x1, y1);
+                            p1 = toScr(x2, y2);
+                            const L = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+                            if (L < 4.0) continue;
+                            t0 = [(p1[0] - p0[0]) / L, (p1[1] - p0[1]) / L];
+                            t1 = t0;
+                        } else if (el.getTotalLength) {
+                            const L = el.getTotalLength();
+                            if (L < 4.0) continue;
+                            const step = Math.min(3.0, L * 0.2);
+                            const s0 = el.getPointAtLength(0);
+                            const s0b = el.getPointAtLength(step);
+                            const s1a = el.getPointAtLength(Math.max(0, L - step));
+                            const s1 = el.getPointAtLength(L);
+                            p0 = toScr(s0.x, s0.y);
+                            const p0b = toScr(s0b.x, s0b.y);
+                            const p1a = toScr(s1a.x, s1a.y);
+                            p1 = toScr(s1.x, s1.y);
+                            const l0 = Math.hypot(p0b[0] - p0[0], p0b[1] - p0[1]) || 1.0;
+                            const l1 = Math.hypot(p1[0] - p1a[0], p1[1] - p1a[1]) || 1.0;
+                            t0 = [(p0b[0] - p0[0]) / l0, (p0b[1] - p0[1]) / l0];
+                            t1 = [(p1[0] - p1a[0]) / l1, (p1[1] - p1a[1]) / l1];
+                        } else {
+                            continue;
+                        }
+                        conns.push({
+                            p0, p1, t0, t1,
+                            hasStart: Boolean(el.getAttribute('marker-start')),
+                            hasEnd: Boolean(el.getAttribute('marker-end')),
+                        });
+                    }
+                    for (let i = 0; i < conns.length; i++) {
+                        for (let j = i + 1; j < conns.length; j++) {
+                            const a = conns[i], b = conns[j];
+                            const dAEBS = Math.hypot(a.p1[0] - b.p0[0], a.p1[1] - b.p0[1]);
+                            if (dAEBS <= 4.0) {
+                                const dot = a.t1[0] * b.t0[0] + a.t1[1] * b.t0[1];
+                                if (dot < -0.5 || dot <= 0.35) {
+                                    portCollisions.push(`opposing_port_collision(${Math.round(a.p1[0])},${Math.round(a.p1[1])})`);
+                                }
+                            }
+                            const dBEAS = Math.hypot(b.p1[0] - a.p0[0], b.p1[1] - a.p0[1]);
+                            if (dBEAS <= 4.0) {
+                                const dot = b.t1[0] * a.t0[0] + b.t1[1] * a.t0[1];
+                                if (dot < -0.5 || dot <= 0.35) {
+                                    portCollisions.push(`opposing_port_collision(${Math.round(b.p1[0])},${Math.round(b.p1[1])})`);
+                                }
+                            }
+                            if ((a.hasStart || b.hasStart) && Math.hypot(a.p0[0] - b.p0[0], a.p0[1] - b.p0[1]) <= 4.0) {
+                                const dot = a.t0[0] * b.t0[0] + a.t0[1] * b.t0[1];
+                                if (dot < -0.5) {
+                                    portCollisions.push(`opposing_port_collision(${Math.round(a.p0[0])},${Math.round(a.p0[1])})`);
+                                }
+                            }
+                        }
+                    }
+                    // Circular-node tight rim clearance check
+                    const circles = Array.from(svg.querySelectorAll('circle'))
+                        .filter(c => !c.closest('defs') && c.getAttribute('data-role') !== 'graphic');
+                    for (const c of circles) {
+                        const rAttr = parseFloat(c.getAttribute('r') || '0');
+                        if (rAttr < 18.0) continue;
+                        const st = getComputedStyle(c);
+                        if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') <= 0.05) continue;
+                        const cr = c.getBoundingClientRect();
+                        const rad = cr.width / 2.0;
+                        if (rad < 12.0) continue;
+                        const ccx = (cr.left + cr.right) / 2.0;
+                        const ccy = (cr.top + cr.bottom) / 2.0;
+                        for (const tb of boxes) {
+                            const tcx = (tb.l + tb.r) / 2.0;
+                            const tcy = (tb.t + tb.b) / 2.0;
+                            if (Math.hypot(tcx - ccx, tcy - ccy) >= rad * 0.75) continue;
+                            const vIn = Math.min(2.5, (tb.b - tb.t) * 0.22);
+                            const cornerDist = Math.max(
+                                Math.hypot(tb.l - ccx, (tb.t + vIn) - ccy),
+                                Math.hypot(tb.r - ccx, (tb.t + vIn) - ccy),
+                                Math.hypot(tb.l - ccx, (tb.b - vIn) - ccy),
+                                Math.hypot(tb.r - ccx, (tb.b - vIn) - ccy),
+                            );
+                            if (tb.l < cr.left + 2.5 || tb.r > cr.right - 2.5 || cornerDist > rad - 0.5) {
+                                circleRimHits.push(`circle_rim_clip(${tb.txt.slice(0, 20)})`);
                             }
                         }
                     }
@@ -646,12 +755,36 @@ def render_svg_to_png(
                         return true;
                     };
 
+                    const pctIncRe = /\\(%\\)|\\b(?:percent|percentage|share|rate|coverage|retention|proportion|unlocked)\\b/i;
+                    const pctExcRe = /\\b(?:change|gain|growth|increase|reduction|improvement|ratio|index|relative|elasticity|multiplier|diff|delta|sroi|roi)\\b/i;
+
                     const axGroups = Array.from(svg.querySelectorAll('g[id^="axes_"]'));
                     for (const axGroup of axGroups) {
                         const axId = axGroup.getAttribute('id') || '';
                         const bgPatch = axGroup.querySelector('g[id^="patch_"]');
                         const ar = bgPatch ? bgPatch.getBoundingClientRect() : axGroup.getBoundingClientRect();
                         if (ar.width < 30 || ar.height < 30) continue;
+
+                        // 0. Bounded percentage y-axis exceeding 100% check
+                        const yAxisLabels = boxes.filter(b => b.axId === axId && b.isRot && ((b.l + b.r) / 2.0 < ar.left + 8.0));
+                        let pctLabelTxt = yAxisLabels.map(b => b.txt).join(' ').trim();
+                        if (!pctLabelTxt) {
+                            const titleBoxes = boxes.filter(b => b.axId === axId && !b.inTick && !b.inLegend && !b.isRot && b.b <= ar.top + 6.0);
+                            pctLabelTxt = titleBoxes.map(b => b.txt).join(' ').trim();
+                        }
+                        if (pctLabelTxt && pctIncRe.test(pctLabelTxt) && !pctExcRe.test(pctLabelTxt)) {
+                            const yTickVals = boxes
+                                .filter(b => b.axId === axId && b.inTick && ((b.l + b.r) / 2.0 < ar.left + 8.0))
+                                .map(b => parseFloat(b.txt.replace(/[,%\\s]/g, '').replace(/\\u2212/g, '-')))
+                                .filter(v => Number.isFinite(v));
+                            if (yTickVals.length >= 2) {
+                                const minTick = Math.min(...yTickVals);
+                                const maxTick = Math.max(...yTickVals);
+                                if (minTick >= 0 && maxTick > 105 && maxTick <= 200) {
+                                    axisIssues.push(`pct_axis_exceeds_100(${axId}: tick=${maxTick})`);
+                                }
+                            }
+                        }
 
                         const dataPaths = Array.from(axGroup.querySelectorAll('g[id^="line2d_"] path')).filter(p => {
                             if (p.closest('defs') || p.closest('g[id^="legend_"]') || p.closest('g[id*="tick"]')) return false;
@@ -787,16 +920,21 @@ def render_svg_to_png(
 
                             // 2a. Bar-value label grazing neighboring bar OR overflowing own narrow bar
                             for (const bp of barPatches) {
-                                const ox = Math.min(tb.r, bp.r) - Math.max(tb.l, bp.l);
-                                const oy = Math.min(tb.b - vIn, bp.b) - Math.max(tb.t + vIn, bp.t);
-                                if (ox <= 0 || oy <= 0) continue;
                                 const centeredInBar = (cx >= bp.l && cx <= bp.r && cy >= bp.t && cy <= bp.b);
-                                if (!centeredInBar && ox > 1.5 && oy > 1.5) {
-                                    barLabelHits.push(`bar_label_hits_bar(${tb.txt.slice(0, 20)})`);
-                                    break;
+                                const oy = Math.min(tb.b - vIn, bp.b) - Math.max(tb.t + vIn, bp.t);
+                                if (oy <= 0) continue;
+                                const oxRaw = Math.min(tb.r, bp.r) - Math.max(tb.l, bp.l);
+                                if (centeredInBar) {
+                                    if (oxRaw > 0 && (tb.l < bp.l - 2.5 || tb.r > bp.r + 2.5)) {
+                                        barLabelHits.push(`bar_label_overflows_bar(${tb.txt.slice(0, 20)})`);
+                                        break;
+                                    }
+                                    continue;
                                 }
-                                if (centeredInBar && (tb.l < bp.l - 2.5 || tb.r > bp.r + 2.5)) {
-                                    barLabelHits.push(`bar_label_overflows_bar(${tb.txt.slice(0, 20)})`);
+                                const sitsBesideBar = (oy > 2.0 && (tb.b - vIn > bp.t + 2.0));
+                                const oxAdj = sitsBesideBar ? (Math.min(tb.r + 1.5, bp.r) - Math.max(tb.l - 1.5, bp.l)) : oxRaw;
+                                if ((oxRaw > 1.5 && oy > 1.5) || (sitsBesideBar && oxAdj > 1.5)) {
+                                    barLabelHits.push(`bar_label_hits_bar(${tb.txt.slice(0, 20)})`);
                                     break;
                                 }
                             }
@@ -857,6 +995,16 @@ def render_svg_to_png(
                                 }
                             }
                         }
+                        // 2e. Plot-anchored non-tick/non-legend text overflowing left/right axes boundaries (including severe overflow)
+                        for (const tb of boxes) {
+                            if (tb.axId !== axId || tb.inTick || tb.inLegend || tb.isRot || tb.txt.length < 2) continue;
+                            const cy = (tb.t + tb.b) / 2.0;
+                            if (cy >= ar.top + 2.0 && cy <= ar.bottom - 2.0 && tb.l < ar.right - 2.0 && tb.r > ar.left + 2.0) {
+                                if (tb.r > ar.right + 4.5 || tb.l < ar.left - 4.5) {
+                                    axisIssues.push(`text_overflows_axes(${tb.txt.slice(0, 24)})`);
+                                }
+                            }
+                        }
                     }
                 }
                 return {
@@ -867,6 +1015,9 @@ def render_svg_to_png(
                     zoneBorderHits: [...new Set(zoneBorderHits)],
                     barLabelHits: [...new Set(barLabelHits)],
                     spineHits: [...new Set(spineHits)],
+                    axisIssues: [...new Set(axisIssues)],
+                    portCollisions: [...new Set(portCollisions)],
+                    circleRimHits: [...new Set(circleRimHits)],
                     minPrintPt: minPrintPt < 999 ? minPrintPt : 0,
                 };
             }""",
@@ -888,6 +1039,12 @@ def render_svg_to_png(
         failures.append(f"Bar label collision/bleeding: {dom_audit['barLabelHits'][:4]}")
     if dom_audit.get("spineHits"):
         failures.append(f"Text hits axes spine: {dom_audit['spineHits'][:4]}")
+    if dom_audit.get("axisIssues"):
+        failures.append(f"Axes scale/bounds issue: {dom_audit['axisIssues'][:4]}")
+    if dom_audit.get("portCollisions"):
+        failures.append(f"Opposing port collision: {dom_audit['portCollisions'][:4]}")
+    if dom_audit.get("circleRimHits"):
+        failures.append(f"Circle rim text clip: {dom_audit['circleRimHits'][:4]}")
     if dom_audit["textCount"] > 0 and dom_audit["minPrintPt"] < min_print_pt:
         failures.append(f"Minimum printed font {dom_audit['minPrintPt']:.2f}pt < {min_print_pt:.1f}pt at {print_cm}cm")
 

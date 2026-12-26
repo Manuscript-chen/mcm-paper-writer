@@ -39,6 +39,7 @@ import os
 import re
 import statistics
 import sys
+import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter
 from typing import Dict, List, Optional, Set, Tuple
@@ -135,6 +136,7 @@ PROSE_CRAFT_CHECKS = [
     ("mechanical additive opener ('Additionally,/Moreover,/Furthermore,')", re.compile(r"(?:^|[.!?]\s+)(?:Additionally|Moreover|Furthermore),"), 5, 10),
     ("uncited vague attribution ('experts believe / studies have shown')", re.compile(r"\b(?:experts?\s+(?:believe|agree|suggest)|studies\s+have\s+shown|researchers?\s+(?:generally\s+)?agree|many\s+scholars?\s+(?:point\s+out|argue))\b(?!\s*\\cite)", re.I), 0, None),
     ("bold-label self-restatement ('\\textbf{Word:} Word ...')", re.compile(r"\\textbf\{([A-Za-z]{4,20}):?\}\s*:?\s*\1\b", re.I), 0, None),
+    ("rebuttal/marketing tic ('Candidly,/quantitative guardrail/decision-ready/unlock')", re.compile(r"(?:\bCandidly,|\bquantitative\s+guardrails?\b|\bdecision-ready\b|\bunlock(?:s|ed|ing)?\b)", re.I), 1, 3),
 ]
 
 FORBIDDEN_STANDALONE_SECTIONS = re.compile(
@@ -145,6 +147,24 @@ FORBIDDEN_STANDALONE_SECTIONS = re.compile(
 # Flattened chemical/unit/stat subscripts or superscripts outside LaTeX math
 FLATTENED_SUBSUP = re.compile(
     r"(?<![\\A-Za-z0-9_])(?:m2|km2|cm2|mm2|m3|km3|CO2|NO2|SO2|H2O|R2\s*=|chi2)(?![A-Za-z0-9_])"
+)
+
+# Hard-error meta-pipeline / self-auditing leakage forbidden anywhere in judge-facing text (excluding bibliography)
+META_PIPELINE_LEAK_RE = re.compile(
+    r"(?:"
+    r"\bexclude(?:d|s|ing)?\s+(?:all\s+)?post-(?:19|20)\d\d\s+(?:publications?|papers?|sources?|reports?|literature|data)\b|"
+    r"\bpublication\s+year\s*\$?\s*(?:<=|\\le|\\leq|\u2264)\s*(?:19|20)\d\d\s*\$?|"
+    r"\bStage(?:~|\s+)[1-7]\s+(?:Monte\s+Carlo|solver|pipeline|artifact|audit|verification|sensitivity)\b|"
+    r"\bzero\s+dead[- ]code\b|"
+    r"\bdead[- ]code\s+parameters?\b|"
+    r"\borphaned\s+equations?\b|"
+    r"\bzero\s+unused\s+terms\b|"
+    r"\bexecutable\s+solver\s+dependencies\s+verbatim\b|"
+    r"\bartificial\s+100\\?%\s+invariance\b|"
+    r"\bProvenance\s+Hygiene\b|"
+    r"(?:\d+\.\d+(?:\\?%)?|\d+\\?%)\s*\[\s*\d+(?:\.\d+)?(?:\\?%)?\s*\]"
+    r")",
+    re.I,
 )
 
 # Internal workflow artifact filenames & pipeline-stage jargon forbidden in judge-facing prose/AI reports
@@ -409,6 +429,12 @@ DOCX_BLUE_XML_RE = re.compile(
     r'(?:w:val|w:color|w:fill|color)="#?(1B365D|1D3557|2B579A|4472C4|2F5496|0563C1)"',
     re.I,
 )
+DOCX_TEX_ACCENT_LEAK_RE = re.compile(
+    r"""\\(?:"|'|\^|~|`|c\{|v\{|r\{|=)[A-Za-z{]|\\(?:aa|AA|o|O|ae|AE|oe|OE|ss)(?![A-Za-z])"""
+)
+DOCX_VALID_CURRENCY_RE = re.compile(
+    r"(?:\(\$\)|\b(?:US|CA|AU|HK|NZ)\$|\$(?:\d[\d,.]*|(?:M|B|K|k|bn|mn|USD)(?![a-z])|/))"
+)
 PROHIBITED_REF_ORIGIN_RE = re.compile(r"(?:synthetic|wireframe|fallback)", re.I)
 
 
@@ -576,12 +602,62 @@ def audit_docx_draft(docx_path: str, expect_display_eqs: bool = True) -> Tuple[L
             f"Word draft contains unexpanded LaTeX result macro(s): {res_leaks[:6]}"
         )
 
+    # Parse paragraph <w:t> runs (excluding OMML <m:t>) for title/heading color leaks, TeX accent leaks, and stray '$'
+    black_prefix_hits: List[str] = []
+    tex_accent_hits: List[str] = []
+    stray_dollar_hits: List[str] = []
+    try:
+        root_el = ET.fromstring(doc_xml.encode("utf-8"))
+        w_ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        m_ns = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+
+        def _collect_wt_non_math(node: ET.Element, buf: List[str]) -> None:
+            if node.tag.startswith(m_ns):
+                return
+            if node.tag == f"{w_ns}t" and node.text:
+                buf.append(node.text)
+            for child in node:
+                _collect_wt_non_math(child, buf)
+
+        for p_el in root_el.iter(f"{w_ns}p"):
+            parts: List[str] = []
+            _collect_wt_non_math(p_el, parts)
+            p_txt = "".join(parts).strip()
+            if not p_txt:
+                continue
+            if re.match(r"^black\s+[A-Z]", p_txt):
+                black_prefix_hits.append(p_txt[:60])
+            for am in DOCX_TEX_ACCENT_LEAK_RE.finditer(p_txt):
+                tex_accent_hits.append(am.group(0))
+            if "$" in p_txt:
+                cleaned_cur = DOCX_VALID_CURRENCY_RE.sub("", p_txt)
+                if "$" in cleaned_cur:
+                    stray_dollar_hits.append(p_txt[:70])
+    except Exception:
+        pass
+
+    if black_prefix_hits:
+        errors.append(
+            f"Word draft leaks raw '\\color{{black}}' prefix ('black ...') in title/heading paragraph(s): {black_prefix_hits[:3]}"
+        )
+    if tex_accent_hits:
+        errors.append(
+            f"Word draft leaks raw LaTeX text accent escape(s) in <w:t>: {sorted(set(tex_accent_hits))[:6]}"
+        )
+    if stray_dollar_hits:
+        errors.append(
+            f"Word draft contains unbalanced/stray math '$' character(s) outside currency: {stray_dollar_hits[:4]}"
+        )
+
     stats = {
         "docx_path": docx_path,
         "omath_para_count": omath_para_count,
         "omath_count": omath_count,
         "blue_color_count": len(blue_hits),
         "unexpanded_res_count": len(res_leaks),
+        "black_prefix_count": len(black_prefix_hits),
+        "tex_accent_leak_count": len(tex_accent_hits),
+        "stray_dollar_count": len(stray_dollar_hits),
     }
     return errors, warnings, stats
 
@@ -1264,9 +1340,17 @@ def audit_tex_source(
                     if re.match(r"^\d+\.\d+$", clean_c):
                         nd = len(clean_c.split(".")[1])
                         col_decs.setdefault(ci, set()).add(nd)
-                    if re.search(r"\d", cell) and plain_words <= 2:
+                    num_probe = re.sub(r"[_^](?:\{[^{}]*\}|[+-]?\d+)", "", cell)
+                    num_probe = re.sub(r"\(\s*(?:19|20)\d\d\s*\)", "", num_probe)
+                    num_probe = re.sub(
+                        r"\b(?:19|20)\d\d\s*(?:USD|EUR|GBP|CAD|AUD|CNY|constant|dollars?)\b",
+                        "",
+                        num_probe,
+                        flags=re.I,
+                    )
+                    if re.search(r"\d", num_probe) and plain_words <= 2:
                         col_num_cnt[ci] = col_num_cnt.get(ci, 0) + 1
-                    elif not re.search(r"\d", cell) and plain_words >= 3:
+                    elif not re.search(r"\d", num_probe) and plain_words >= 3:
                         col_qual_cnt[ci] = col_qual_cnt.get(ci, 0) + 1
             for ci, decs in col_decs.items():
                 if len(decs) > 1:
@@ -1530,8 +1614,37 @@ def audit_tex_source(
             f"Raw Markdown asterisk emphasis in LaTeX prose (use \\textit{{...}} or \\emph{{...}}): {md_italic_hits[:6]}"
         )
 
-    # 10b-2. Internal agent/pipeline jargon leak in judge-facing manuscript (Tier-2) and Report on Use of AI (Tier-1)
+    # 10b-2. Meta-pipeline / self-auditing leakage (Tier-1 HARD ERROR across all judge-facing text)
     doc_after_begin = tex.split("\\begin{document}", 1)[-1]
+    judge_facing_no_bib = re.sub(r"\\begin\{thebibliography\}.*?\\end\{thebibliography\}", " ", doc_after_begin, flags=re.S)
+    meta_leaks = sorted(set(m.group(0).strip() for m in META_PIPELINE_LEAK_RE.finditer(judge_facing_no_bib)))
+    if meta_leaks:
+        errors.append(
+            f"Meta-pipeline or self-auditing leakage in judge-facing manuscript text: {meta_leaks[:6]}"
+        )
+
+    # Informal exclamation marks inside academic body prose (Tier-2 warning; excludes math, algorithms, verbatim, \!, n!, colors/resizebox)
+    excl_body = re.sub(
+        r"\\begin\{(?:verbatim|lstlisting|algorithm|equation|align|gather|multline)\*?\}.*?\\end\{(?:verbatim|lstlisting|algorithm|equation|align|gather|multline)\*?\}",
+        " ",
+        judge_facing_no_bib,
+        flags=re.S,
+    )
+    excl_body = re.sub(
+        r"\$\$.*?\$\$|\\\[.*?\\\]|(?<!\\)(?<!\$)\$(?!\$)(?:\\\$|[^$\n])+?(?<!\\)(?<!\$)\$(?!\$)|(?<!\\)\\\(.*?(?<!\\)\\\)",
+        " ",
+        excl_body,
+        flags=re.S,
+    )
+    excl_body = re.sub(r"\\!|\\resizebox\{[^}]*\}\{!\}", " ", excl_body)
+    excl_body = re.sub(r"\\(?:rowcolor|cellcolor|color|textcolor)(?:\[[^\]]*\])?\{[^}]*\}", " ", excl_body)
+    excl_hits = sorted(set(re.findall(r"[A-Za-z]{2,}!(?!\d)", excl_body)))
+    if excl_hits:
+        warnings.append(
+            f"Informal exclamation mark(s) in academic prose (replace with neutral period): {excl_hits[:6]}"
+        )
+
+    # 10b-2b. Internal agent/pipeline jargon leak in judge-facing manuscript (Tier-2) and Report on Use of AI (Tier-1)
     ai_sec_m = re.search(r"\\section\*?\{[^}]*Report\s+on\s+Use\s+of\s+AI[^}]*\}(.*)", doc_after_begin, flags=re.S | re.I)
     ai_sec_txt = ai_sec_m.group(0) if ai_sec_m else ""
     main_judge_txt = doc_after_begin[:ai_sec_m.start()] if ai_sec_m else doc_after_begin
@@ -1606,7 +1719,11 @@ def audit_tex_source(
     return errors, warnings
 
 
-def audit_compiled_pdf(pdf_path: str, tex_path: Optional[str] = None) -> Tuple[List[str], List[str], dict]:
+def audit_compiled_pdf(
+    pdf_path: str,
+    tex_path: Optional[str] = None,
+    max_main_pages: int = 25,
+) -> Tuple[List[str], List[str], dict]:
     import numpy as np
     import pymupdf
 
@@ -1672,8 +1789,8 @@ def audit_compiled_pdf(pdf_path: str, tex_path: Optional[str] = None) -> Tuple[L
         if aux_last_main > main_pages:
             main_pages = aux_last_main
 
-    if main_pages > 25:
-        errors.append(f"Main paper has {main_pages} pages, exceeding the 25-page MCM/ICM ceiling")
+    if main_pages > max_main_pages:
+        errors.append(f"Main paper has {main_pages} pages, exceeding the {max_main_pages}-page MCM/ICM ceiling")
 
     p1_txt = doc[0].get_text("text")
     if "Summary" not in p1_txt or "Keywords" not in p1_txt:
@@ -1688,17 +1805,186 @@ def audit_compiled_pdf(pdf_path: str, tex_path: Optional[str] = None) -> Tuple[L
     sparse_err = []
     float_only_pages = []
     orphan_heading_pages = []
+    eq_tag_wrap_pages = []
+    cap_start_re = re.compile(r"^(?:Figure|Table|Algorithm)\s+\d+\s*:")
+    tab_cap_re = re.compile(r"^Table\s+\d+\s*:")
+    note_start_re = re.compile(r"(?i)^(?:Note|Notes|Source)\s*:")
+    eq_tag_re = re.compile(r"^\(\d+[a-z]?\)$")
     for idx in range(total_pages):
         t = doc[idx].get_text("text")
         if "??" in t or "[?]" in t:
             unresolved_pages.append(idx + 1)
         if 2 <= idx < pdf_main_pages:
-            # Check for float-only pages (>=2 Figure/Table/Algorithm captions and <35 non-caption body words)
-            # and orphaned bottom-of-page section/subsection headings
             pg = doc[idx]
-            p_h = pg.rect.height
+            p_w, p_h = pg.rect.width, pg.rect.height
+            n_imgs = len(pg.get_images())
+            img_rects = []
+            for im in pg.get_images():
+                try:
+                    img_rects.extend(pg.get_image_rects(im[0]))
+                except Exception:
+                    pass
+            hrules_y: List[float] = []
+            for drw in pg.get_drawings():
+                r_box = drw.get("rect")
+                if r_box and r_box.width > p_w * 0.45 and r_box.height <= 3.0 and p_h * 0.08 < r_box.y0 < p_h * 0.94:
+                    hrules_y.append(float(r_box.y0))
+            hrules_y.sort()
+
+            # Extract text lines from PyMuPDF dict for accurate row merging and equation-tag geometry
+            pdict = pg.get_text("dict")
+            raw_lines: List[Tuple[Tuple[float, float, float, float], str, float]] = []
+            for blk in pdict.get("blocks", []):
+                if blk.get("type") != 0:
+                    continue
+                for ln in blk.get("lines", []):
+                    ltxt = "".join(sp.get("text", "") for sp in ln.get("spans", [])).strip()
+                    if not ltxt:
+                        continue
+                    bb = ln["bbox"]
+                    if bb[1] < p_h * 0.06 or bb[3] > p_h * 0.94:
+                        continue
+                    if re.match(r"(?i)^(?:team\s*#|page\s+\d+\s+of\s+\d+)$", ltxt):
+                        continue
+                    max_sz = max((float(sp.get("size", 10.0)) for sp in ln.get("spans", [])), default=10.0)
+                    raw_lines.append(((float(bb[0]), float(bb[1]), float(bb[2]), float(bb[3])), ltxt, max_sz))
+
+            # Merge lines sharing the same visual baseline row (prevents inline math fragmentation)
+            body_lines = [ln for ln in raw_lines if ln[0][1] >= p_h * 0.08]
+            body_lines.sort(key=lambda item: (item[0][1], item[0][0]))
+            visual_rows: List[dict] = []
+            for bb, ltxt, lsz in body_lines:
+                cy = 0.5 * (bb[1] + bb[3])
+                if visual_rows and abs(cy - visual_rows[-1]["cy"]) <= 4.0:
+                    vr = visual_rows[-1]
+                    vr["items"].append((bb[0], ltxt))
+                    vr["x0"] = min(vr["x0"], bb[0])
+                    vr["x1"] = max(vr["x1"], bb[2])
+                    vr["y0"] = min(vr["y0"], bb[1])
+                    vr["y1"] = max(vr["y1"], bb[3])
+                    vr["sz"] = max(vr["sz"], lsz)
+                else:
+                    visual_rows.append(
+                        {
+                            "x0": bb[0],
+                            "y0": bb[1],
+                            "x1": bb[2],
+                            "y1": bb[3],
+                            "cy": cy,
+                            "sz": lsz,
+                            "items": [(bb[0], ltxt)],
+                        }
+                    )
+            for vr in visual_rows:
+                vr["items"].sort(key=lambda item: item[0])
+                vr["text"] = " ".join(item[1] for item in vr["items"]).strip()
+
+            # 1. Rendered equation-tag wrap / collision detector
+            for i_ln, (bb, ltxt, _) in enumerate(raw_lines):
+                if not eq_tag_re.match(ltxt) or bb[0] <= p_w * 0.78:
+                    continue
+                tag_cy = 0.5 * (bb[1] + bb[3])
+                same_band_eq = False
+                same_band_prose = False
+                for j_ln, (b2, t2, _) in enumerate(raw_lines):
+                    if j_ln == i_ln:
+                        continue
+                    ov = min(bb[3], b2[3]) - max(bb[1], b2[1])
+                    if ov > 3.5 and b2[2] < bb[0] + 2.0 and (b2[1] - 1.5 <= tag_cy <= b2[3] + 1.5):
+                        if b2[0] < p_w * 0.25 and (b2[2] - b2[0]) > p_w * 0.55 and len(re.findall(r"\b[a-z]{3,}\b", t2)) >= 4:
+                            same_band_prose = True
+                        else:
+                            same_band_eq = True
+                next_prose_rows = [
+                    (vr["y0"] - bb[3], vr)
+                    for vr in visual_rows
+                    if vr["y0"] >= bb[1] + 2.0
+                    and vr["x0"] < p_w * 0.16
+                    and (
+                        len(re.findall(r"\b[a-z]{3,}\b", vr["text"])) >= 3
+                        or bool(
+                            re.match(
+                                r"^(?:where|with|and|for|subject|here|while|table|figure|algorithm|equation|in\s+which|such\s+that)\b",
+                                vr["text"],
+                                re.I,
+                            )
+                        )
+                    )
+                ]
+                next_prose_rows.sort(key=lambda item: item[0])
+                gap_below = next_prose_rows[0][0] if next_prose_rows else 999.0
+                wide_above_close = any(
+                    0.0 <= bb[1] - b2[3] <= 4.0 and (b2[2] - b2[0]) > p_w * 0.45
+                    for j_ln, (b2, _, _) in enumerate(raw_lines)
+                    if j_ln != i_ln
+                )
+                if (not same_band_eq and gap_below < 4.0) or (same_band_prose and wide_above_close):
+                    eq_tag_wrap_pages.append(f"P{idx + 1}{ltxt}(gap={gap_below:.1f}pt)")
+
+            # 2. Upgraded float-only page detector (distinguishes true body prose from tables, captions, and footnotes)
             float_cap_cnt = 0
-            non_cap_words = 0
+            table_cap_ys: List[float] = []
+            cap_or_note_rows: Set[int] = set()
+            for ri, vr in enumerate(visual_rows):
+                rtxt = vr["text"]
+                if cap_start_re.match(rtxt):
+                    float_cap_cnt += 1
+                    cap_or_note_rows.add(ri)
+                    if tab_cap_re.match(rtxt):
+                        table_cap_ys.append(vr["y0"])
+                    rj = ri + 1
+                    while rj < len(visual_rows):
+                        dy = visual_rows[rj]["y0"] - visual_rows[rj - 1]["y1"]
+                        if dy > 6.5 or visual_rows[rj]["sz"] > vr["sz"] + 0.6:
+                            break
+                        if cap_start_re.match(visual_rows[rj]["text"]) or note_start_re.match(visual_rows[rj]["text"]):
+                            break
+                        if any(visual_rows[rj - 1]["y1"] - 1.0 <= ry <= visual_rows[rj]["y0"] + 1.0 for ry in hrules_y):
+                            break
+                        cap_or_note_rows.add(rj)
+                        rj += 1
+                elif note_start_re.match(rtxt):
+                    cap_or_note_rows.add(ri)
+                    rj = ri + 1
+                    while rj < len(visual_rows):
+                        dy = visual_rows[rj]["y0"] - visual_rows[rj - 1]["y1"]
+                        if dy > 6.5 or visual_rows[rj]["sz"] > vr["sz"] + 0.6:
+                            break
+                        if cap_start_re.match(visual_rows[rj]["text"]):
+                            break
+                        cap_or_note_rows.add(rj)
+                        rj += 1
+
+            table_zones: List[Tuple[float, float]] = []
+            for ty in table_cap_ys:
+                cand_rules = [ry for ry in hrules_y if ry >= ty]
+                if len(cand_rules) >= 2:
+                    top_r = cand_rules[0]
+                    next_caps = [vr["y0"] for vr in visual_rows if vr["y0"] > top_r + 10.0 and cap_start_re.match(vr["text"])]
+                    cap_ceil = min(next_caps) if next_caps else p_h
+                    z_rules = [ry for ry in cand_rules if ry < cap_ceil]
+                    if len(z_rules) >= 2:
+                        table_zones.append((top_r - 2.0, z_rules[-1] + 4.0))
+
+            true_prose_words = 0
+            for ri, vr in enumerate(visual_rows):
+                if ri in cap_or_note_rows:
+                    continue
+                if any(z0 <= vr["cy"] <= z1 for z0, z1 in table_zones):
+                    continue
+                if any(
+                    ir.y0 - 2.0 <= vr["cy"] <= ir.y1 + 2.0 and ir.x0 - 2.0 <= vr["x0"] and vr["x1"] <= ir.x1 + 2.0
+                    for ir in img_rects
+                ):
+                    continue
+                row_words = re.findall(r"[A-Za-z]{2,}", vr["text"])
+                if len(row_words) >= 3 or (vr["x1"] - vr["x0"]) >= p_w * 0.45:
+                    true_prose_words += len(row_words)
+
+            if (float_cap_cnt >= 2 or (float_cap_cnt >= 1 and n_imgs >= 1 and len(table_zones) >= 1)) and true_prose_words < 25:
+                float_only_pages.append(f"P{idx + 1}({float_cap_cnt}floats,{true_prose_words}w)")
+
+            # 3. Orphaned bottom-of-page section/subsection heading detector
             body_blocks_sorted = []
             for blk in pg.get_text("blocks"):
                 b_y0, b_y1, b_txt = blk[1], blk[3], blk[4].strip()
@@ -1708,13 +1994,6 @@ def audit_compiled_pdf(pdf_path: str, tex_path: Optional[str] = None) -> Tuple[L
                 if b_y0 < p_h * 0.08 or b_y0 > p_h * 0.94 or re.match(r"(?i)^(?:team\s*#|page\s+\d+\s+of\s+\d+)$", first_ln):
                     continue
                 body_blocks_sorted.append((b_y0, b_y1, b_txt))
-                caps_in_blk = re.findall(r"(?m)^(?:Figure|Table|Algorithm)\s+\d+\s*(?::|\b)", b_txt)
-                if caps_in_blk:
-                    float_cap_cnt += len(caps_in_blk)
-                else:
-                    non_cap_words += len(re.findall(r"[A-Za-z]{2,}", b_txt))
-            if float_cap_cnt >= 2 and non_cap_words < 35:
-                float_only_pages.append(f"P{idx + 1}({float_cap_cnt}floats,{non_cap_words}w)")
             if body_blocks_sorted:
                 body_blocks_sorted.sort(key=lambda x: x[0])
                 last_y0, _, last_txt = body_blocks_sorted[-1]
@@ -1749,7 +2028,11 @@ def audit_compiled_pdf(pdf_path: str, tex_path: Optional[str] = None) -> Tuple[L
         warnings.append(f"Body pages with >42% empty bottom whitespace (tighten floats/breaks): {sparse_warn}")
     if float_only_pages:
         warnings.append(
-            f"Float-only consecutive float page(s) (>=2 Figure/Table/Algorithm captions, <35 non-caption body words; insert prose transition): {float_only_pages}"
+            f"Float-only consecutive float page(s) (<25 true prose words; insert prose transition): {float_only_pages}"
+        )
+    if eq_tag_wrap_pages:
+        warnings.append(
+            f"Rendered equation tag wrapped onto dropped line crowding prose (split wide equation across 2 lines): {eq_tag_wrap_pages}"
         )
     if orphan_heading_pages:
         warnings.append(
@@ -1760,11 +2043,13 @@ def audit_compiled_pdf(pdf_path: str, tex_path: Optional[str] = None) -> Tuple[L
     stats = {
         "total_pages": total_pages,
         "main_pages": pdf_main_pages,
+        "max_main_pages": max_main_pages,
         "aux_last_main": aux_last_main,
         "refs_start": refs_start,
         "ai_report_start": ai_start,
         "sparse_pages": sparse_err + sparse_warn,
         "float_only_pages": float_only_pages,
+        "eq_tag_wrap_pages": eq_tag_wrap_pages,
         "orphan_heading_pages": orphan_heading_pages,
     }
     return errors, warnings, stats
@@ -1780,6 +2065,7 @@ def main() -> int:
     ap.add_argument("--verified-refs", default=None, help="Path to verified_refs.json manifest")
     ap.add_argument("--figure-manifest", default=None, help="Path to figure_manifest.json manifest")
     ap.add_argument("--contest-year", type=int, default=None, help="Optional 4-digit contest/manuscript year for temporal anachronism audit")
+    ap.add_argument("--max-main-pages", type=int, default=25, help="Maximum allowed main solution pages excluding post-cap References/AI Report (default: 25)")
     ap.add_argument("--docx", default=None, help="Optional path to exported Word (.docx) draft (or 'auto' for sibling <stem>_draft.docx)")
     args = ap.parse_args()
 
@@ -1794,7 +2080,11 @@ def main() -> int:
     )
     pdf_stats = {}
     if args.pdf and os.path.exists(args.pdf):
-        pe, pw, pdf_stats = audit_compiled_pdf(args.pdf, tex_path=args.tex_path)
+        pe, pw, pdf_stats = audit_compiled_pdf(
+            args.pdf,
+            tex_path=args.tex_path,
+            max_main_pages=args.max_main_pages,
+        )
         errors.extend(pe)
         warnings.extend(pw)
 

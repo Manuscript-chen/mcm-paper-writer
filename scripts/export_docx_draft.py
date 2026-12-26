@@ -241,6 +241,7 @@ def _preprocess_inline_wrappers(text: str) -> str:
     s = _unwrap_cmd_two_args(text, "texorpdfstring", keep_arg=1)
     s = _unwrap_cmd_two_args(s, "href", keep_arg=2)
     s = _unwrap_cmd_two_args(s, "textcolor", keep_arg=2)
+    s = re.sub(r"\\(?:page)?color(?:\[[^\]]*\])?\{[^}]*\}", "", s)
     # Convert \url{...} to inner URL text
     pat_url = re.compile(r"\\url\{")
     out: List[str] = []
@@ -271,6 +272,73 @@ def _preprocess_inline_wrappers(text: str) -> str:
     return "".join(out)
 
 
+_LATEX_ACCENT_MAPS: Dict[str, Dict[str, str]] = {
+    '"': {
+        "a": "\u00e4", "e": "\u00eb", "i": "\u00ef", "o": "\u00f6", "u": "\u00fc", "y": "\u00ff",
+        "A": "\u00c4", "E": "\u00cb", "I": "\u00cf", "O": "\u00d6", "U": "\u00dc", "Y": "\u0178",
+    },
+    "'": {
+        "a": "\u00e1", "e": "\u00e9", "i": "\u00ed", "o": "\u00f3", "u": "\u00fa", "y": "\u00fd",
+        "c": "\u0107", "n": "\u0144", "s": "\u015b", "z": "\u017a",
+        "A": "\u00c1", "E": "\u00c9", "I": "\u00cd", "O": "\u00d3", "U": "\u00da", "Y": "\u00dd",
+        "C": "\u0106", "N": "\u0143", "S": "\u015a", "Z": "\u0179",
+    },
+    "`": {
+        "a": "\u00e0", "e": "\u00e8", "i": "\u00ec", "o": "\u00f2", "u": "\u00f9",
+        "A": "\u00c0", "E": "\u00c8", "I": "\u00cc", "O": "\u00d2", "U": "\u00d9",
+    },
+    "^": {
+        "a": "\u00e2", "e": "\u00ea", "i": "\u00ee", "o": "\u00f4", "u": "\u00fb",
+        "A": "\u00c2", "E": "\u00ca", "I": "\u00ce", "O": "\u00d4", "U": "\u00db",
+    },
+    "~": {
+        "a": "\u00e3", "n": "\u00f1", "o": "\u00f5",
+        "A": "\u00c3", "N": "\u00d1", "O": "\u00d5",
+    },
+    "=": {
+        "a": "\u0101", "e": "\u0113", "i": "\u012b", "o": "\u014d", "u": "\u016b",
+        "A": "\u0100", "E": "\u0112", "I": "\u012a", "O": "\u014c", "U": "\u016a",
+    },
+}
+_LATEX_LETTER_ACCENT_MAPS: Dict[str, Dict[str, str]] = {
+    "c": {"c": "\u00e7", "C": "\u00c7", "s": "\u015f", "S": "\u015e", "t": "\u0163", "T": "\u0162"},
+    "v": {
+        "c": "\u010d", "C": "\u010c", "s": "\u0161", "S": "\u0160", "z": "\u017e", "Z": "\u017d",
+        "r": "\u0159", "R": "\u0158", "e": "\u011b", "E": "\u011a", "n": "\u0148", "N": "\u0147",
+    },
+    "r": {"a": "\u00e5", "A": "\u00c5", "u": "\u016f", "U": "\u016e"},
+}
+_LATEX_SPECIAL_LETTERS: Dict[str, str] = {
+    "aa": "\u00e5", "AA": "\u00c5",
+    "o": "\u00f8", "O": "\u00d8",
+    "ae": "\u00e6", "AE": "\u00c6",
+    "oe": "\u0153", "OE": "\u0152",
+    "ss": "\u00df",
+    "l": "\u0142", "L": "\u0141",
+}
+_ACCENT_SYM_RE = re.compile(r'(?<!\\)\\(["\'`^~=])(?:\{\\i\}|\\i(?![A-Za-z])|\{([A-Za-z])\}|([A-Za-z]))')
+_ACCENT_LET_RE = re.compile(r"(?<!\\)\\([cvr])(?:\{([A-Za-z])\}|[ \t]+([A-Za-z]))")
+_SPECIAL_LET_RE = re.compile(r"(?<!\\)\\(aa|AA|o|O|ae|AE|oe|OE|ss|l|L)(?:\{\}|[ \t]+|(?![A-Za-z]))")
+
+
+def _decode_latex_accents(text: str) -> str:
+    """Decode standard LaTeX text diacritics and Scandinavian/European letters into Unicode."""
+    def _rep_sym(m: re.Match) -> str:
+        acc = m.group(1)
+        ch = m.group(2) or m.group(3) or "i"
+        return _LATEX_ACCENT_MAPS.get(acc, {}).get(ch, m.group(0))
+
+    def _rep_let(m: re.Match) -> str:
+        cmd = m.group(1)
+        ch = m.group(2) or m.group(3) or ""
+        return _LATEX_LETTER_ACCENT_MAPS.get(cmd, {}).get(ch, m.group(0))
+
+    s = _ACCENT_SYM_RE.sub(_rep_sym, text)
+    s = _ACCENT_LET_RE.sub(_rep_let, s)
+    s = _SPECIAL_LET_RE.sub(lambda m: _LATEX_SPECIAL_LETTERS[m.group(1)], s)
+    return s
+
+
 def _clean_plain_segment(
     text: str,
     labels: Dict[str, str],
@@ -280,6 +348,7 @@ def _clean_plain_segment(
 ) -> str:
     """Clean non-math LaTeX prose into pure readable text with zero raw `\\cmd` leaks."""
     s = text
+    s = re.sub(r"\\(?:page)?color(?:\[[^\]]*\])?\{[^}]*\}", "", s)
     s = re.sub(r"\\(?:begin|end)\{(?:center|flushleft|flushright|quote|minipage)\}(?:\[[^\]]*\])?(?:\{[^}]*\})?", " ", s)
     s = re.sub(r"\\phantomsection\b", "", s)
     s = re.sub(r"\\label\{[^}]*\}", "", s)
@@ -313,6 +382,9 @@ def _clean_plain_segment(
     # Unwrap any remaining lightweight text wrappers
     for _ in range(3):
         s = re.sub(r"\\(?:textbf|textit|emph|underline|texttt|textsf|textrm|mathrm|text|textsc|mbox|hbox)\{([^{}]*)\}", r"\1", s)
+
+    # Decode LaTeX text diacritics & European letters BEFORE converting ~ or stripping unknown macros
+    s = _decode_latex_accents(s)
 
     # Convert TeX punctuation, spacing commands, and escapes
     s = re.sub(r"(?<!\\)\\ ", " ", s)
@@ -1008,6 +1080,67 @@ def _render_memo_box(
         _emit_memo_prose(body[pos:])
 
 
+def _split_algo_statements(chunk: str) -> List[str]:
+    """Split algorithm2e statements on `\\;` or `\\n` strictly outside `$...$` and `\\(...\\)` math spans."""
+    stmts: List[str] = []
+    buf: List[str] = []
+    in_dollar = False
+    in_paren_math = False
+    i = 0
+    n = len(chunk)
+    while i < n:
+        ch = chunk[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = chunk[i + 1]
+            if nxt in ("\\", "$"):
+                buf.append(chunk[i : i + 2])
+                i += 2
+                continue
+            if nxt == "(" and not in_dollar and not in_paren_math:
+                in_paren_math = True
+                buf.append(r"\(")
+                i += 2
+                continue
+            if nxt == ")" and in_paren_math:
+                in_paren_math = False
+                buf.append(r"\)")
+                i += 2
+                continue
+            if nxt == ";" and not in_dollar and not in_paren_math:
+                st = "".join(buf).strip()
+                if st:
+                    stmts.append(st)
+                buf = []
+                i += 2
+                continue
+            buf.append(chunk[i : i + 2])
+            i += 2
+            continue
+        if ch == "$" and not in_paren_math:
+            if i + 1 < n and chunk[i + 1] == "$":
+                in_dollar = not in_dollar
+                buf.append("$$")
+                i += 2
+                continue
+            in_dollar = not in_dollar
+            buf.append("$")
+            i += 1
+            continue
+        if ch == "\n" and not in_dollar and not in_paren_math:
+            st = "".join(buf).strip()
+            if st:
+                stmts.append(st)
+            buf = []
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        stmts.append(tail)
+    return stmts
+
+
 def _parse_algorithm_lines(src: str, indent: int = 0) -> List[Tuple[int, str]]:
     """Flatten algorithm2e block commands into `(indent_level, raw_line)` tuples preserving math."""
     out: List[Tuple[int, str]] = []
@@ -1051,11 +1184,9 @@ def _parse_algorithm_lines(src: str, indent: int = 0) -> List[Tuple[int, str]]:
     )
 
     def _flush_plain(chunk: str, lvl: int) -> None:
-        # Split statements on algorithm2e line terminator \;
-        for stmt in re.split(r"\\;|\n", chunk):
-            st = stmt.strip()
-            if st:
-                out.append((lvl, st))
+        # Split statements on algorithm2e line terminator \; strictly outside math spans
+        for st in _split_algo_statements(chunk):
+            out.append((lvl, st))
 
     def _walk(chunk: str, lvl: int) -> None:
         pos = 0

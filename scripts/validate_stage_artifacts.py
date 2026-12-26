@@ -14,8 +14,8 @@ Python 3.9+ standard library only:
     and AST tautology verification.
 
 Usage:
-    python scripts/validate_stage_artifacts.py [project_dir] [--strict-all] [--contest-year YYYY]
-    python scripts/validate_stage_artifacts.py --refs verified_refs.json [--contest-year YYYY]
+    python scripts/validate_stage_artifacts.py [project_dir] [--strict-all] [--contest-year YYYY] [--contest-month M]
+    python scripts/validate_stage_artifacts.py --refs verified_refs.json [--contest-year YYYY] [--contest-month M]
     python scripts/validate_stage_artifacts.py --symbols artifacts/symbol_registry.json
     python scripts/validate_stage_artifacts.py --results results.json [--strict-all]
     python scripts/validate_stage_artifacts.py --solver code/solve_all.py
@@ -65,16 +65,50 @@ PROJECTION_CUE_RE = re.compile(
 
 ACTIVE_PARAM_DELTA_KEYS = (
     "kpi_delta",
-    "abs_delta",
-    "rel_delta_pct",
-    "output_change",
+    "output_delta",
     "delta",
-    "max_diff",
+    "output_change",
+    "rel_delta_pct",
     "shift_pct",
+    "abs_delta",
+    "max_diff",
     "max_abs_diff",
     "abs_response",
     "abs_output_delta",
     "max_abs_response",
+)
+
+EXPECTED_SIGN_POS = frozenset({"+", "positive", "pos", "increase", "up"})
+EXPECTED_SIGN_NEG = frozenset({"-", "negative", "neg", "decrease", "down"})
+EXPECTED_SIGN_ANY = frozenset({"nonzero", "non-zero", "any", "!=", "+/-", "\u00b1"})
+
+REGIME_SWITCH_BLOCK_KEYS = frozenset({
+    "regime_switch",
+    "regime_switches",
+    "switch_boundaries",
+    "regime_switch_thresholds",
+    "switch_verification",
+    "switch_grid",
+})
+
+MONTH_NAME_MAP = {
+    "jan": 1, "january": 1,
+    "feb": 2, "february": 2,
+    "mar": 3, "march": 3,
+    "apr": 4, "april": 4,
+    "may": 5,
+    "jun": 6, "june": 6,
+    "jul": 7, "july": 7,
+    "aug": 8, "august": 8,
+    "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10,
+    "nov": 11, "november": 11,
+    "dec": 12, "december": 12,
+}
+
+MONTH_NAME_RE = re.compile(
+    r"\b(" + "|".join(sorted(MONTH_NAME_MAP.keys(), key=len, reverse=True)) + r")\.?\b",
+    re.I,
 )
 
 ACTIVE_PARAM_KPI_KEYS = (
@@ -189,6 +223,27 @@ def _parse_year(val: Any) -> Optional[int]:
     return None
 
 
+def _parse_month(val: Any) -> Optional[int]:
+    """Parse month integer (1-12) from int, month name, or ISO/text date string."""
+    if isinstance(val, bool) or val is None:
+        return None
+    if isinstance(val, int):
+        return val if 1 <= val <= 12 else None
+    if isinstance(val, str):
+        s = val.strip()
+        if not s:
+            return None
+        if re.fullmatch(r"0?[1-9]|1[0-2]", s):
+            return int(s)
+        iso_m = re.search(r"\b\d{4}[-/](0?[1-9]|1[0-2])(?:[-/]\d{1,2})?\b", s)
+        if iso_m:
+            return int(iso_m.group(1))
+        name_m = MONTH_NAME_RE.search(s)
+        if name_m:
+            return MONTH_NAME_MAP[name_m.group(1).lower()]
+    return None
+
+
 def _scan_claim_date_anachronisms(text: str, ref_year: int) -> List[int]:
     """Return 4-digit years in claim text that post-date ref_year without projection cues."""
     bad_years: List[int] = []
@@ -214,6 +269,7 @@ def _scan_claim_date_anachronisms(text: str, ref_year: int) -> List[int]:
 def validate_verified_refs(
     path: PathLike,
     contest_year: Optional[int] = None,
+    contest_month: Optional[int] = None,
 ) -> Tuple[List[str], List[str]]:
     """Validate Stage 1 verified_refs.json manifest for schema, provenance, anti-fabrication, and temporal integrity."""
     errors: List[str] = []
@@ -229,6 +285,12 @@ def validate_verified_refs(
     effective_contest_year = _parse_year(contest_year) if contest_year is not None else _parse_year(data.get("contest_year"))
     if contest_year is not None and effective_contest_year is None:
         errors.append(f"Invalid contest_year argument: {contest_year!r}")
+
+    effective_contest_month = (
+        _parse_month(contest_month) if contest_month is not None else _parse_month(data.get("contest_month"))
+    )
+    if contest_month is not None and effective_contest_month is None:
+        errors.append(f"Invalid contest_month argument: {contest_month!r} (expected integer 1-12)")
 
     # Locate references array (canonical 'references', with warning fallback for legacy 'refs')
     if "references" in data:
@@ -361,12 +423,29 @@ def validate_verified_refs(
             if kfv_hit:
                 errors.append(f"{prefix} ('{ckey}').key_fact_verified contains {kfv_hit}")
 
-        # Temporal anachronism vs contest_year AND claim-vs-publication-date anachronism
+        # Temporal anachronism vs contest_year/contest_month AND claim-vs-publication-date anachronism
         if ref_year is not None:
             if effective_contest_year is not None and ref_year > effective_contest_year:
                 errors.append(
                     f"Temporal anachronism: reference '{ckey}' published in {ref_year} > contest_year {effective_contest_year}"
                 )
+            elif (
+                effective_contest_year is not None
+                and effective_contest_month is not None
+                and ref_year == effective_contest_year
+            ):
+                ref_month: Optional[int] = None
+                for mkey in ("month", "published_month", "date", "published_date", "pub_date"):
+                    if mkey in entry and entry[mkey] is not None:
+                        parsed_m = _parse_month(entry[mkey])
+                        if parsed_m is not None:
+                            ref_month = parsed_m
+                            break
+                if ref_month is not None and ref_month > effective_contest_month:
+                    errors.append(
+                        f"Pre-contest month anachronism: ref '{ckey}' published in month {ref_month} "
+                        f"> contest_month {effective_contest_month} of {effective_contest_year}"
+                    )
             claim_texts = [entry.get("used_for", ""), entry.get("key_fact_verified", "")]
             reported_y2: Set[int] = set()
             for ct in claim_texts:
@@ -810,17 +889,21 @@ def _validate_active_parameter_tests(
             else:
                 errors.append(f"active_parameter_tests[{idx}] must be a JSON object")
 
+    signed_assertion_count = 0
+
     for test_name, item in entries:
         param_name = str(item.get("parameter") or item.get("param") or test_name)
 
         # 1. Explicit numeric output delta check (dead/zero-effect parameter rejection)
         found_delta = False
         delta_val: Optional[float] = None
+        delta_key_used: str = ""
         for dkey in ACTIVE_PARAM_DELTA_KEYS:
             if dkey in item and item[dkey] is not None and not isinstance(item[dkey], bool):
                 if isinstance(item[dkey], (int, float)):
                     found_delta = True
                     delta_val = float(item[dkey])
+                    delta_key_used = dkey
                     break
         if not found_delta:
             errors.append(
@@ -831,6 +914,65 @@ def _validate_active_parameter_tests(
             errors.append(
                 f"Dead parameter or zero-effect test at active_parameter_tests.{test_name} (delta={delta_val})"
             )
+
+        # 1b. Optional expected_sign physical monotonicity enforcement
+        raw_exp_sign = item.get("expected_sign")
+        if raw_exp_sign is not None:
+            if not isinstance(raw_exp_sign, str) or not raw_exp_sign.strip():
+                errors.append(
+                    f"active_parameter_tests[{test_name}].expected_sign must be a non-empty string ('+', '-', or 'nonzero')"
+                )
+            else:
+                norm_sign = raw_exp_sign.strip().lower()
+                if norm_sign in EXPECTED_SIGN_POS or norm_sign in EXPECTED_SIGN_NEG:
+                    signed_assertion_count += 1
+                    # Normalize response sign relative to perturbation direction if provided
+                    p_sign = 1.0
+                    raw_ps = item.get("perturbation_sign")
+                    raw_dp = item.get("delta_param")
+                    if raw_ps is not None:
+                        if isinstance(raw_ps, bool):
+                            errors.append(f"active_parameter_tests[{test_name}].perturbation_sign cannot be boolean")
+                        elif isinstance(raw_ps, (int, float)):
+                            if not math.isfinite(raw_ps) or raw_ps == 0:
+                                errors.append(f"active_parameter_tests[{test_name}].perturbation_sign must be non-zero")
+                            else:
+                                p_sign = 1.0 if raw_ps > 0 else -1.0
+                        elif isinstance(raw_ps, str):
+                            ps_low = raw_ps.strip().lower()
+                            if ps_low in EXPECTED_SIGN_POS:
+                                p_sign = 1.0
+                            elif ps_low in EXPECTED_SIGN_NEG:
+                                p_sign = -1.0
+                            else:
+                                errors.append(
+                                    f"Invalid perturbation_sign '{raw_ps}' at active_parameter_tests[{test_name}]"
+                                )
+                    elif raw_dp is not None and not isinstance(raw_dp, bool) and isinstance(raw_dp, (int, float)):
+                        if not math.isfinite(raw_dp) or raw_dp == 0:
+                            errors.append(f"active_parameter_tests[{test_name}].delta_param must be finite and non-zero")
+                        else:
+                            p_sign = 1.0 if raw_dp > 0 else -1.0
+
+                    if found_delta and delta_val is not None and math.isfinite(delta_val):
+                        eff_delta = delta_val * p_sign
+                        if norm_sign in EXPECTED_SIGN_POS and eff_delta <= 0.0:
+                            errors.append(
+                                f"Physical sign inversion in active_parameter_tests[{test_name}]: "
+                                f"expected_sign='{raw_exp_sign}' requires positive response, "
+                                f"got {delta_key_used}={delta_val:g} (perturbation_sign={p_sign:+g})"
+                            )
+                        elif norm_sign in EXPECTED_SIGN_NEG and eff_delta >= 0.0:
+                            errors.append(
+                                f"Physical sign inversion in active_parameter_tests[{test_name}]: "
+                                f"expected_sign='{raw_exp_sign}' requires negative response, "
+                                f"got {delta_key_used}={delta_val:g} (perturbation_sign={p_sign:+g})"
+                            )
+                elif norm_sign not in EXPECTED_SIGN_ANY:
+                    errors.append(
+                        f"Invalid expected_sign '{raw_exp_sign}' at active_parameter_tests[{test_name}] "
+                        "(expected '+', '-', or 'nonzero')"
+                    )
 
         # 2. Downstream headline/decision KPI linkage check
         kpi_val: Optional[str] = None
@@ -863,6 +1005,12 @@ def _validate_active_parameter_tests(
                         f"Orphaned/unlinked parameter test at active_parameter_tests.{test_name}: "
                         f"parameter '{param_name}' tests {reason}"
                     )
+
+    if strict_all and entries and signed_assertion_count == 0:
+        warnings.append(
+            "No active_parameter_tests entry declares a directional 'expected_sign' ('+'/'-'); "
+            "add signed physical monotonicity assertions to catch silent sign inversions"
+        )
 
 
 def _validate_mc_rank_invariance(data: Dict[str, Any]) -> Tuple[List[str], List[str]]:
@@ -1072,6 +1220,349 @@ def _validate_verification_checks(
     return errors, warnings
 
 
+def _extract_finite_number(val: Any) -> Optional[float]:
+    if isinstance(val, bool) or val is None:
+        return None
+    if isinstance(val, (int, float)) and math.isfinite(val):
+        return float(val)
+    if isinstance(val, dict) and "value" in val:
+        inner = val["value"]
+        if not isinstance(inner, bool) and isinstance(inner, (int, float)) and math.isfinite(inner):
+            return float(inner)
+    return None
+
+
+def _norm_unit_rate(val: float, is_pct_key: bool = False) -> Optional[float]:
+    """Normalize a probability/rate in [0, 1] or [0, 100] into [0, 1]."""
+    if not math.isfinite(val) or val < 0.0:
+        return None
+    if is_pct_key:
+        return val / 100.0 if val <= 100.0 else None
+    if val <= 1.0:
+        return val
+    if val <= 100.0:
+        return val / 100.0
+    return None
+
+
+def _validate_regime_switch_verification(data: Dict[str, Any]) -> Tuple[List[str], List[str]]:
+    """Verify claimed regime-switch regions actually invert the winner and do not hide Rank-1."""
+    errors: List[str] = []
+    warnings: List[str] = []
+
+    def _check_switch_grid(
+        grid_node: Any,
+        path_str: str,
+        parent_sp: Optional[float] = None,
+        parent_pair: Optional[Sequence[Any]] = None,
+    ) -> None:
+        sp: Optional[float] = parent_sp
+        claimed_pair: Optional[Sequence[Any]] = parent_pair
+        grid_x: List[float] = []
+        top1_seq: List[str] = []
+
+        if isinstance(grid_node, dict):
+            for spk in ("switch_point", "crossover_value", "threshold", "switch_value"):
+                cand_sp = _extract_finite_number(grid_node.get(spk))
+                if cand_sp is not None:
+                    sp = cand_sp
+                    break
+            for pk in ("claimed_pair", "switch_pair", "pair", "policies"):
+                pv = grid_node.get(pk)
+                if isinstance(pv, list) and len(pv) >= 2:
+                    claimed_pair = pv
+                    break
+            raw_top1 = None
+            for tk in ("top1", "winner", "winners", "best_policy", "best_policies"):
+                if isinstance(grid_node.get(tk), list):
+                    raw_top1 = grid_node[tk]
+                    break
+            raw_x = None
+            for xk in ("values", "param_values", "grid", "x", "weights", "points"):
+                if isinstance(grid_node.get(xk), list):
+                    raw_x = grid_node[xk]
+                    break
+            if isinstance(raw_top1, list):
+                top1_seq = [str(w).strip().lower() for w in raw_top1 if str(w).strip()]
+            if isinstance(raw_x, list) and len(raw_x) == len(top1_seq):
+                parsed_x = [_extract_finite_number(xv) for xv in raw_x]
+                if all(px is not None for px in parsed_x):
+                    grid_x = [float(px) for px in parsed_x if px is not None]
+        elif isinstance(grid_node, list):
+            for row in grid_node:
+                if not isinstance(row, dict):
+                    continue
+                w_val = None
+                for tk in ("top1", "winner", "best_policy"):
+                    if row.get(tk) is not None and str(row.get(tk)).strip():
+                        w_val = str(row[tk]).strip().lower()
+                        break
+                if w_val is None:
+                    continue
+                top1_seq.append(w_val)
+                x_val = None
+                for xk in ("value", "param", "param_value", "x", "weight", "point"):
+                    cand_x = _extract_finite_number(row.get(xk))
+                    if cand_x is not None:
+                        x_val = cand_x
+                        break
+                if x_val is not None:
+                    grid_x.append(x_val)
+            if len(grid_x) != len(top1_seq):
+                grid_x = []
+
+        if not top1_seq or sp is None or not claimed_pair:
+            return
+        claimed_set = {str(p).strip().lower() for p in claimed_pair if str(p).strip()}
+        if not claimed_set:
+            return
+
+        if grid_x and len(grid_x) == len(top1_seq):
+            left_side = [w for xv, w in zip(grid_x, top1_seq) if xv < sp]
+            right_side = [w for xv, w in zip(grid_x, top1_seq) if xv >= sp]
+            left_dom = bool(left_side) and (sum(1 for w in left_side if w in claimed_set) > len(left_side) / 2.0)
+            right_dom = bool(right_side) and (sum(1 for w in right_side if w in claimed_set) > len(right_side) / 2.0)
+            if not (left_dom or right_dom):
+                errors.append(
+                    f"Hidden Rank-1 dominance in {path_str}: claimed_pair {list(claimed_pair)} "
+                    f"does not dominate either side of switch_point={sp:g} in top1 sequence"
+                )
+        else:
+            if not any(w in claimed_set for w in top1_seq):
+                errors.append(
+                    f"Hidden Rank-1 dominance in {path_str}: claimed_pair {list(claimed_pair)} "
+                    f"never appears as top1 winner around switch_point={sp:g}"
+                )
+
+    def _inspect_switch_node(node: Any, path_str: str) -> None:
+        if isinstance(node, dict):
+            # 1. Challenger win probability in claimed switch region must exceed 0.50
+            for pkey in (
+                "alt_win_prob_in_switch_region",
+                "alt_win_prob_in_switch_region_pct",
+                "challenger_win_prob",
+                "challenger_win_prob_pct",
+            ):
+                if pkey in node and node[pkey] is not None:
+                    raw_num = _extract_finite_number(node[pkey])
+                    if raw_num is not None:
+                        prob = _norm_unit_rate(raw_num, is_pct_key=pkey.endswith("_pct"))
+                        if prob is None:
+                            errors.append(f"Out-of-range switch probability at {path_str}.{pkey}={raw_num}")
+                        elif prob <= 0.50:
+                            errors.append(
+                                f"Claimed regime-switch region does not invert the winner at {path_str}.{pkey}: "
+                                f"challenger win prob {prob:.3f} <= 0.50"
+                            )
+
+            # 2. Slice must include baseline vector
+            if node.get("slice_contains_baseline") is False:
+                errors.append(f"Parametric switch slice omits the baseline weight/parameter vector at {path_str}")
+
+            # 3. Crossing must compare Rank-1 vs challenger (never hidden-Rank-1 Rank-2 vs Rank-3)
+            if node.get("compares_rank1_vs_challenger") is False:
+                errors.append(
+                    f"Switch crossing compares non-Rank-1 alternatives while hiding the dominant Rank-1 policy at {path_str}"
+                )
+
+            # 4. Grid top1 dominance verification
+            node_sp: Optional[float] = None
+            for spk in ("switch_point", "crossover_value", "threshold", "switch_value"):
+                cand_sp = _extract_finite_number(node.get(spk))
+                if cand_sp is not None:
+                    node_sp = cand_sp
+                    break
+            node_pair: Optional[Sequence[Any]] = None
+            for pk in ("claimed_pair", "switch_pair", "pair", "policies"):
+                pv = node.get(pk)
+                if isinstance(pv, list) and len(pv) >= 2:
+                    node_pair = pv
+                    break
+
+            _check_switch_grid(node, path_str, parent_sp=node_sp, parent_pair=node_pair)
+            if "switch_grid" in node and isinstance(node["switch_grid"], (dict, list)):
+                _check_switch_grid(
+                    node["switch_grid"],
+                    f"{path_str}.switch_grid",
+                    parent_sp=node_sp,
+                    parent_pair=node_pair,
+                )
+
+            for k, v in node.items():
+                if k == "switch_grid":
+                    continue
+                if isinstance(v, (dict, list)):
+                    _inspect_switch_node(v, f"{path_str}.{k}")
+        elif isinstance(node, list):
+            for idx, item in enumerate(node):
+                if isinstance(item, (dict, list)):
+                    _inspect_switch_node(item, f"{path_str}[{idx}]")
+
+    def _find_switch_blocks(node: Any, prefix: str, depth: int = 0) -> None:
+        if depth > 6 or not isinstance(node, dict):
+            return
+        for k, v in node.items():
+            kl = str(k).lower()
+            child_p = f"{prefix}.{k}" if prefix else str(k)
+            if kl in REGIME_SWITCH_BLOCK_KEYS and isinstance(v, (dict, list)):
+                _inspect_switch_node(v, child_p)
+            elif isinstance(v, dict):
+                _find_switch_blocks(v, child_p, depth + 1)
+
+    for root_k in ("sensitivity", "sensitivity_analysis", "verification_checks"):
+        sub = data.get(root_k)
+        if isinstance(sub, dict):
+            _find_switch_blocks(sub, root_k, 0)
+    for top_k, top_v in data.items():
+        if str(top_k).lower() in REGIME_SWITCH_BLOCK_KEYS and isinstance(top_v, (dict, list)):
+            _inspect_switch_node(top_v, str(top_k))
+
+    return errors, warnings
+
+
+def _validate_solver_parity(data: Dict[str, Any]) -> Tuple[List[str], List[str]]:
+    """Enforce cross-sweep CFL stability, simulation completion rate, horizon parity, and timestep checks."""
+    errors: List[str] = []
+    warnings: List[str] = []
+
+    def _inspect_parity_dict(node: Dict[str, Any], path_str: str, parent_ctx: Dict[str, Any]) -> None:
+        merged_ctx = dict(parent_ctx)
+        for k, v in node.items():
+            if not isinstance(v, (dict, list)):
+                merged_ctx[str(k).lower()] = v
+
+        # 1. CFL stability gate
+        for ckey in ("mc_cfl", "oat_cfl", "cfl_number", "main_cfl", "max_cfl"):
+            if ckey in node and node[ckey] is not None:
+                cval = _extract_finite_number(node[ckey])
+                if cval is not None and cval >= 1.0:
+                    errors.append(
+                        f"CFL stability violation in solver sweep at {path_str}.{ckey}={cval:g} (>= 1.0)"
+                    )
+
+        # 2. Completion rate gate (< 0.95 -> hard error)
+        for rkey in ("mc_completion_rate", "oat_completion_rate", "mc_completion_rate_pct", "oat_completion_rate_pct"):
+            if rkey in node and node[rkey] is not None:
+                rval = _extract_finite_number(node[rkey])
+                if rval is not None:
+                    rate = _norm_unit_rate(rval, is_pct_key=rkey.endswith("_pct"))
+                    if rate is None:
+                        errors.append(f"Out-of-range completion rate at {path_str}.{rkey}={rval:g}")
+                    elif rate < 0.95:
+                        errors.append(
+                            f"Incomplete simulation horizon truncation in OAT/MC sweep at {path_str}.{rkey}: "
+                            f"completion rate {rate * 100.0:.1f}% < 95%"
+                        )
+
+        # 3. Horizon parity gate (oat/mc horizon < 99% of main horizon -> hard error)
+        main_h: Optional[float] = None
+        main_h_key = ""
+        for mh_k in ("main_horizon", "main_t_max"):
+            cand = _extract_finite_number(merged_ctx.get(mh_k))
+            if cand is not None and cand > 0.0:
+                main_h = cand
+                main_h_key = mh_k
+                break
+        if main_h is not None:
+            for sh_k in ("oat_horizon", "oat_t_max", "mc_horizon", "mc_t_max"):
+                if sh_k in node and node[sh_k] is not None:
+                    sh_val = _extract_finite_number(node[sh_k])
+                    if sh_val is not None and sh_val < main_h * 0.99:
+                        errors.append(
+                            f"Silent OAT/MC horizon truncation below main simulation horizon at {path_str}: "
+                            f"{sh_k}={sh_val:g} < 0.99 * {main_h_key}={main_h:g}"
+                        )
+
+        # 4. Timestep coarsening warning (mc_dt / oat_dt > 1.01 * main_dt without coarsening_validated)
+        main_dt = _extract_finite_number(merged_ctx.get("main_dt"))
+        coarsening_ok = (node.get("coarsening_validated") is True) or (merged_ctx.get("coarsening_validated") is True)
+        if main_dt is not None and main_dt > 0.0 and not coarsening_ok:
+            for dt_k in ("mc_dt", "oat_dt"):
+                if dt_k in node and node[dt_k] is not None:
+                    dt_val = _extract_finite_number(node[dt_k])
+                    if dt_val is not None and dt_val > main_dt * 1.01:
+                        warnings.append(
+                            f"Unvalidated solver timestep coarsening at {path_str}: "
+                            f"{dt_k}={dt_val:g} > main_dt={main_dt:g} without 'coarsening_validated': true"
+                        )
+
+        for k, v in node.items():
+            if isinstance(v, dict):
+                _inspect_parity_dict(v, f"{path_str}.{k}", merged_ctx)
+            elif isinstance(v, list):
+                for idx, item in enumerate(v):
+                    if isinstance(item, dict):
+                        _inspect_parity_dict(item, f"{path_str}.{k}[{idx}]", merged_ctx)
+
+    def _walk_parity_target(target: Any, path_str: str) -> None:
+        if isinstance(target, dict):
+            _inspect_parity_dict(target, path_str, {})
+        elif isinstance(target, list):
+            for idx, item in enumerate(target):
+                if isinstance(item, dict):
+                    _inspect_parity_dict(item, f"{path_str}[{idx}]", {})
+
+    vc = data.get("verification_checks")
+    if isinstance(vc, dict):
+        if "solver_convergence" in vc:
+            _walk_parity_target(vc["solver_convergence"], "verification_checks.solver_convergence")
+        if "solver_parity" in vc:
+            _walk_parity_target(vc["solver_parity"], "verification_checks.solver_parity")
+
+    for skey in ("sensitivity", "sensitivity_analysis"):
+        sens = data.get(skey)
+        if isinstance(sens, dict) and "solver_parity" in sens:
+            _walk_parity_target(sens["solver_parity"], f"{skey}.solver_parity")
+
+    if "solver_parity" in data:
+        _walk_parity_target(data["solver_parity"], "solver_parity")
+
+    return errors, warnings
+
+
+def _validate_mc_heavy_tail_dispersion(data: Dict[str, Any]) -> List[str]:
+    """Emit diagnostic warning when Monte Carlo summary statistics exhibit extreme heavy-tail/bifurcation skew."""
+    warnings: List[str] = []
+    seen_paths: Set[str] = set()
+
+    def _scan_mc(node: Any, path_str: str, in_mc_scope: bool) -> None:
+        if isinstance(node, dict):
+            if in_mc_scope and "mean" in node and "median" in node and ("std" in node or "sd" in node):
+                mean_v = _extract_finite_number(node.get("mean"))
+                med_v = _extract_finite_number(node.get("median"))
+                std_v = _extract_finite_number(node.get("std") if "std" in node else node.get("sd"))
+                if (
+                    mean_v is not None
+                    and med_v is not None
+                    and std_v is not None
+                    and abs(med_v) > 1e-6
+                    and (std_v / abs(med_v)) > 5.0
+                    and (abs(mean_v - med_v) / abs(med_v)) > 1.0
+                    and path_str not in seen_paths
+                ):
+                    seen_paths.add(path_str)
+                    warnings.append(
+                        f"Heavy-tail or bifurcation dispersion at {path_str} "
+                        f"(mean={mean_v:.4g}, median={med_v:.4g}, std={std_v:.4g}); "
+                        "disclose tail quantiles explicitly and verify RK4-vs-RK45 adaptive stability"
+                    )
+            for k, v in node.items():
+                kl = str(k).lower()
+                if kl == "verification_checks":
+                    continue
+                child_scope = in_mc_scope or kl in {"sensitivity", "sensitivity_analysis", "monte_carlo"}
+                child_p = f"{path_str}.{k}" if path_str else str(k)
+                if isinstance(v, (dict, list)):
+                    _scan_mc(v, child_p, child_scope)
+        elif isinstance(node, list):
+            for idx, item in enumerate(node):
+                if isinstance(item, (dict, list)):
+                    _scan_mc(item, f"{path_str}[{idx}]", in_mc_scope)
+
+    _scan_mc(data, "", False)
+    return warnings
+
+
 def validate_results_json(
     path: PathLike,
     strict_all: bool = False,
@@ -1134,6 +1625,19 @@ def validate_results_json(
     mc_e, mc_w = _validate_mc_rank_invariance(data)
     errors.extend(mc_e)
     warnings.extend(mc_w)
+
+    # 6. Regime-switch statistical & hidden-Rank-1 verification gate
+    sw_e, sw_w = _validate_regime_switch_verification(data)
+    errors.extend(sw_e)
+    warnings.extend(sw_w)
+
+    # 7. Cross-sweep solver parity, CFL stability, and completion horizon gate
+    sp_e, sp_w = _validate_solver_parity(data)
+    errors.extend(sp_e)
+    warnings.extend(sp_w)
+
+    # 8. Heavy-tail / bifurcation dispersion diagnostic warning for MC summaries
+    warnings.extend(_validate_mc_heavy_tail_dispersion(data))
 
     return errors, warnings
 
@@ -1364,6 +1868,7 @@ def validate_stage_pipeline(
     strict_all: bool = False,
     require_verification: bool = False,
     contest_year: Optional[int] = None,
+    contest_month: Optional[int] = None,
 ) -> Tuple[List[str], List[str]]:
     """Validate Stage 1-4 structured artifacts (and Markdown/code deliverables under strict_all)."""
     root = pathlib.Path(project_dir)
@@ -1385,7 +1890,7 @@ def validate_stage_pipeline(
     if not res_path.is_file() and (root / "artifacts" / "results.json").is_file():
         res_path = root / "artifacts" / "results.json"
 
-    e_ref, w_ref = validate_verified_refs(refs_path, contest_year=contest_year)
+    e_ref, w_ref = validate_verified_refs(refs_path, contest_year=contest_year, contest_month=contest_month)
     errors.extend(e_ref)
     warnings.extend(w_ref)
 
@@ -1445,6 +1950,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         default=None,
         help="Optional contest/manuscript 4-digit year for reference temporal anachronism checks",
     )
+    parser.add_argument(
+        "--contest-month",
+        type=int,
+        default=None,
+        help="Optional contest month (1-12) for sub-year pre-contest reference anachronism checks",
+    )
     parser.add_argument("--refs", default=None, help="Validate a single verified_refs.json file")
     parser.add_argument("--symbols", default=None, help="Validate a single symbol_registry.json file")
     parser.add_argument("--results", default=None, help="Validate a single results.json file")
@@ -1457,7 +1968,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if args.refs:
         ran_any = True
-        e, w = validate_verified_refs(args.refs, contest_year=args.contest_year)
+        e, w = validate_verified_refs(args.refs, contest_year=args.contest_year, contest_month=args.contest_month)
         errors.extend(e)
         warnings.extend(w)
     if args.symbols:
@@ -1482,6 +1993,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             strict_all=args.strict_all,
             require_verification=args.require_verification,
             contest_year=args.contest_year,
+            contest_month=args.contest_month,
         )
         errors.extend(e)
         warnings.extend(w)
@@ -1493,6 +2005,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             strict_all=args.strict_all,
             require_verification=args.require_verification,
             contest_year=args.contest_year,
+            contest_month=args.contest_month,
         )
         errors.extend(e)
         warnings.extend(w)

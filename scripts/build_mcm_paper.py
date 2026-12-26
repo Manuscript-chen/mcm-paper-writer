@@ -576,6 +576,8 @@ def build_paper_pipeline(
     verified_refs_path: Optional[str] = None,
     figure_manifest_path: Optional[str] = None,
     contest_year: Optional[int] = None,
+    contest_month: Optional[int] = None,
+    max_main_pages: int = 25,
     expect_memo: bool = False,
     skip_compile: bool = False,
     audit_figures: bool = True,
@@ -627,6 +629,8 @@ def build_paper_pipeline(
             cmd1.append("--strict-all")
             if resolved_contest_year is not None:
                 cmd1.extend(["--contest-year", str(resolved_contest_year)])
+            if contest_month is not None:
+                cmd1.extend(["--contest-month", str(contest_month)])
             p1 = subprocess.run(
                 cmd1,
                 cwd=str(root),
@@ -645,6 +649,7 @@ def build_paper_pipeline(
                 "hook": "validate_stage_artifacts.py",
                 "strict_all": True,
                 "contest_year": resolved_contest_year,
+                "contest_month": contest_month,
                 "stdout_tail": (p1.stdout or "").strip()[-240:],
                 "duration_ms": int((time.monotonic() - t1) * 1000),
                 "errors": st1_errs,
@@ -782,6 +787,7 @@ def build_paper_pipeline(
         audit_cmd.extend(["--figure-manifest", str(fman_file)])
     if resolved_contest_year is not None:
         audit_cmd.extend(["--contest-year", str(resolved_contest_year)])
+    audit_cmd.extend(["--max-main-pages", str(max_main_pages)])
 
     p7 = subprocess.run(
         audit_cmd,
@@ -874,6 +880,8 @@ def build_paper_pipeline(
         "track": track.upper(),
         "template": template,
         "contest_year": resolved_contest_year,
+        "contest_month": contest_month,
+        "max_main_pages": max_main_pages,
         "figure_mode": figure_mode,
         "total_duration_ms": int((time.monotonic() - t_start) * 1000),
         "error_count": len(hard_errors),
@@ -900,6 +908,8 @@ def main() -> int:
     ap.add_argument("--verified-refs", default=None, help="Path to verified_refs.json")
     ap.add_argument("--figure-manifest", default=None, help="Path to figure_manifest.json")
     ap.add_argument("--contest-year", type=int, default=None, help="Optional 4-digit contest/manuscript year (auto-detected from paper.tex if omitted)")
+    ap.add_argument("--contest-month", type=int, default=None, help="Optional contest month (1-12) for same-year pre-contest temporal gating")
+    ap.add_argument("--max-main-pages", type=int, default=25, help="Maximum allowed main solution pages excluding post-cap References/AI Report (default: 25)")
     ap.add_argument("--expect-memo", action="store_true", help="Require standalone Memo/Letter/Article")
     ap.add_argument("--skip-compile", action="store_true", help="Skip pdflatex compilation")
     ap.add_argument("--skip-figure-audit", action="store_true", help="Skip per-figure render_and_audit_figure.py pass")
@@ -917,6 +927,8 @@ def main() -> int:
         verified_refs_path=args.verified_refs,
         figure_manifest_path=args.figure_manifest,
         contest_year=args.contest_year,
+        contest_month=args.contest_month,
+        max_main_pages=args.max_main_pages,
         expect_memo=args.expect_memo,
         skip_compile=args.skip_compile,
         audit_figures=not args.skip_figure_audit,
