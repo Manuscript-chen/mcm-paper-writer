@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420">
+<rect width="960" height="420" fill="#FFFFFF"/>
+<defs>
+<marker id="arrow_primary" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#141D26"/></marker>
+<marker id="arrow_accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#943A2E"/></marker>
+<marker id="arrow_normal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#374754"/></marker>
+<marker id="arrow_substep" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#5C6B78"/></marker>
+<marker id="arrow_feedback" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#74828E"/></marker>
+</defs>
+<g id="scene_1" data-kind="zone">
+<rect x="16.0" y="16.0" width="540.0" height="388.0" rx="4" fill="#F5EFE4" stroke="#1F3A52" stroke-width="1.3"/>
+<rect x="28.0" y="46.0" width="516.0" height="346.0" fill="none" stroke="#C8B89E" stroke-width="1.1" data-role="graphic"/>
+<line x1="286.0" y1="46.0" x2="286.0" y2="392.0" stroke="#C8B89E" stroke-width="1.1" data-role="graphic"/>
+<circle cx="286.0" cy="219.0" r="55.4" fill="none" stroke="#C8B89E" stroke-width="1.1" data-role="graphic"/>
+<rect x="28.0" y="153.3" width="98.0" height="131.5" fill="none" stroke="#C8B89E" stroke-width="1.0" data-role="graphic"/>
+<rect x="446.0" y="153.3" width="98.0" height="131.5" fill="none" stroke="#C8B89E" stroke-width="1.0" data-role="graphic"/>
+<path d="M 28.0,94.4 A 124.6,124.6 0 0,1 28.0,343.6" fill="none" stroke="#C8B89E" stroke-width="1.0" stroke-dasharray="4,3" data-role="graphic"/>
+<path d="M 544.0,94.4 A 124.6,124.6 0 0,0 544.0,343.6" fill="none" stroke="#C8B89E" stroke-width="1.0" stroke-dasharray="4,3" data-role="graphic"/>
+<text x="286.0" y="38.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.4" font-weight="700" fill="#1F3A52" data-role="zone">Domain-Grounded Tactical Court Field</text>
+</g>
+<g id="zone_6" data-kind="zone">
+<rect x="588.0" y="16.0" width="356.0" height="388.0" rx="4" fill="#F4F7FA" stroke="#6C7A86" stroke-width="1.3"/>
+<text x="766.0" y="40.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.8" font-weight="700" fill="#1F3A52" data-role="zone">Spatial-Network Mechanism Bridge</text>
+</g>
+<circle cx="126.0" cy="174.0" r="19.0" fill="#DAE4EE" stroke="#1F3A52" stroke-width="1.8"/>
+<circle cx="126.0" cy="169.5" r="3.2" fill="#1F3A52" data-role="graphic"/>
+<path d="M 119.8,180.8 Q 126.0,173.1 132.2,180.8 Z" fill="#1F3A52" data-role="graphic"/>
+<circle cx="296.0" cy="114.0" r="19.0" fill="#DAE4EE" stroke="#1F3A52" stroke-width="1.8"/>
+<circle cx="296.0" cy="109.5" r="3.2" fill="#1F3A52" data-role="graphic"/>
+<path d="M 289.8,120.8 Q 296.0,113.1 302.2,120.8 Z" fill="#1F3A52" data-role="graphic"/>
+<circle cx="466.0" cy="186.0" r="19.0" fill="#DCEFF2" stroke="#2A7886" stroke-width="1.8"/>
+<circle cx="466.0" cy="181.5" r="3.2" fill="#2A7886" data-role="graphic"/>
+<path d="M 459.8,192.8 Q 466.0,185.1 472.2,192.8 Z" fill="#2A7886" data-role="graphic"/>
+<circle cx="318.0" cy="304.0" r="19.0" fill="#F4E5D6" stroke="#A36024" stroke-width="1.8"/>
+<circle cx="318.0" cy="299.5" r="3.2" fill="#A36024" data-role="graphic"/>
+<path d="M 311.8,310.8 Q 318.0,303.1 324.2,310.8 Z" fill="#A36024" data-role="graphic"/>
+<rect x="608.0" y="66.0" width="316.0" height="86.0" rx="3.0" fill="#FFFFFF" stroke="#1F3A52" stroke-width="1.4"/>
+<rect x="608.0" y="180.0" width="316.0" height="86.0" rx="3.0" fill="#DAE4EE" stroke="#1F3A52" stroke-width="2.2"/>
+<rect x="608.0" y="294.0" width="316.0" height="86.0" rx="3.0" fill="#F4E5D6" stroke="#A36024" stroke-width="2.2"/>
+<path d="M 144.0,164.0 Q 202.0,108.0 276.0,118.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
+<path d="M 316.0,118.0 Q 394.0,110.0 448.0,174.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
+<path d="M 336.0,294.0 Q 404.0,272.0 443.0,192.0" fill="none" stroke="#943A2E" stroke-width="2.5" marker-end="url(#arrow_accent)"/>
+<path d="M 766.0,152.0 L 766.0,180.0" fill="none" stroke="#5C6B78" stroke-width="1.5" marker-end="url(#arrow_substep)"/>
+<path d="M 766.0,266.0 L 766.0,294.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
+<path d="M 556.0,210.0 L 588.0,210.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
+<text x="126.0" y="209.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15.6" font-weight="700" fill="#141C24" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" data-role="node">Handler</text>
+<text x="296.0" y="149.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15.6" font-weight="700" fill="#141C24" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" data-role="node">Wing</text>
+<text x="466.0" y="221.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15.6" font-weight="700" fill="#141C24" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" data-role="node">Corner</text>
+<text x="318.0" y="339.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15.6" font-weight="700" fill="#141C24" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" data-role="node">Screen</text>
+<text x="199.1" y="101.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15.5" font-weight="700" fill="#141D26" stroke="#FFFFFF" stroke-width="4.2" paint-order="stroke" data-role="arrow-label">Pass p1</text>
+<text x="398.0" y="103.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15.5" font-weight="700" fill="#141D26" stroke="#FFFFFF" stroke-width="4.2" paint-order="stroke" data-role="arrow-label">Skip p2</text>
+<text x="413.5" y="296.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15.5" font-weight="700" fill="#943A2E" stroke="#FFFFFF" stroke-width="4.2" paint-order="stroke" data-role="arrow-label">Weak Cut</text>
+<text x="766.0" y="104.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">1. Scene-Grounded Topology</text>
+<text x="766.0" y="124.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Court zones anchor spatial resistance</text>
+<text x="766.0" y="218.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">2. Role-Differentiated Actors</text>
+<text x="766.0" y="238.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Tokens separate handler vs. screen</text>
+<text x="766.0" y="332.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">3. Quantitative Payoff Readout</text>
+<text x="766.0" y="352.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Expected shot value dEV per motif</text>
+</svg>

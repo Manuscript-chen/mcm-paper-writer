@@ -1,0 +1,935 @@
+"""Render SVG to 600-DPI PNG via Playwright and enforce automated visual & geometric gates.
+
+Supports BOTH:
+  - SVG inputs (.svg): Static XML + vector geometry gates (zero gloss/gradients, zero pill boxes,
+    zero 4-side decorative stripes, zero slightly tilted arrows, zero disconnected arrow endpoints,
+    zero isolated unlinked nodes, <= 6 dashed enclosures) + live Chromium DOM checks (zero clipped
+    text, zero overlapping text, zero straight connectors crossing text, min print font >= 7.0 pt)
+    + 600-DPI color and grayscale PNG export.
+  - Raster PNG inputs (.png): Resolution, anti-neon HSV ratio, whitespace balance, border clipping,
+    and grayscale contrast checks + grayscale twin export.
+
+Usage:
+    python render_and_audit_figure.py <input.svg|png> <output.png> [--print-cm 15.8] [--gray-out gray.png]
+"""
+
+import argparse
+import colorsys
+import math
+import os
+import re
+import shutil
+import sys
+import xml.etree.ElementTree as ET
+from typing import Dict, List, Optional, Tuple
+
+import numpy as np
+from PIL import Image
+
+
+def find_browser_exe() -> Optional[str]:
+    """Locate Chromium/Edge cross-platform via PATH first, then standard system locations."""
+    for name in ("msedge", "chrome", "google-chrome", "chromium", "chromium-browser"):
+        found = shutil.which(name)
+        if found:
+            return found
+    candidates = [
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "/usr/bin/chromium",
+        "/usr/bin/google-chrome",
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def _is_chromatic_hex(color: str) -> bool:
+    c = (color or "").strip().lower()
+    if not re.match(r"^#[0-9a-f]{6}$", c):
+        return False
+    r, g, b = int(c[1:3], 16) / 255.0, int(c[3:5], 16) / 255.0, int(c[5:7], 16) / 255.0
+    _, s, v = colorsys.rgb_to_hsv(r, g, b)
+    return s > 0.14 and v < 0.98
+
+
+def _dist_pt_to_bbox(px: float, py: float, x: float, y: float, w: float, h: float) -> float:
+    dx = max(x - px, 0.0, px - (x + w))
+    dy = max(y - py, 0.0, py - (y + h))
+    return math.hypot(dx, dy)
+
+
+def _dist_pt_to_rect_border(px: float, py: float, x: float, y: float, w: float, h: float) -> float:
+    """Distance from point (px, py) to the perimeter of rectangle (x, y, w, h)."""
+    if x <= px <= x + w and y <= py <= y + h:
+        return min(px - x, (x + w) - px, py - y, (y + h) - py)
+    return _dist_pt_to_bbox(px, py, x, y, w, h)
+
+
+def _dist_pt_to_circle_border(px: float, py: float, cx: float, cy: float, r: float) -> float:
+    return abs(math.hypot(px - cx, py - cy) - r)
+
+
+def audit_svg_font_floor_fast(svg_path: str, print_cm: float = 15.8, min_print_pt: float = 7.0) -> Tuple[float, Optional[str]]:
+    """Fast XML check verifying every non-empty <text> outside <defs> meets min_print_pt at print_cm."""
+    raw = open(svg_path, encoding="utf-8", errors="ignore").read()
+    root = ET.fromstring(raw)
+    vb = root.attrib.get("viewBox", "")
+    if vb:
+        _, _, vw, _ = [float(x) for x in vb.split()]
+    else:
+        vw = float(re.sub(r"[^0-9.]", "", root.attrib.get("width", "1000")) or 1000.0)
+    pt_per_unit = ((print_cm / 2.54) * 72.0) / max(vw, 1.0)
+    min_pt = 999.0
+
+    def _walk(el, scale_acc: float = 1.0) -> None:
+        nonlocal min_pt
+        tag = el.tag.split("}")[-1]
+        if tag == "defs":
+            return
+        tr = el.attrib.get("transform", "")
+        sm = re.search(r"scale\(\s*([-\d.]+)(?:[\s,]+([-\d.]+))?\s*\)", tr)
+        sc = scale_acc * (abs(float(sm.group(2) or sm.group(1))) if sm else 1.0)
+        if tag == "text":
+            txt = "".join(el.itertext()).strip()
+            if txt:
+                style = el.attrib.get("style", "")
+                fs_m = re.search(r"font(?:-size)?:\s*(?:bold\s+|italic\s+)*(\d+(?:\.\d+)?)\s*(?:px|pt)", style)
+                if fs_m:
+                    fs = float(fs_m.group(1))
+                else:
+                    fs_attr = el.attrib.get("font-size", "")
+                    m_num = re.search(r"(\d+(?:\.\d+)?)", fs_attr)
+                    fs = float(m_num.group(1)) if m_num else 12.0
+                eff_pt = fs * sc * pt_per_unit
+                if eff_pt < min_pt:
+                    min_pt = eff_pt
+            return
+        for ch in el:
+            _walk(ch, sc)
+
+    _walk(root)
+    if min_pt < 999.0 and min_pt < min_print_pt:
+        return round(min_pt, 2), f"SVG printed font {min_pt:.2f}pt < {min_print_pt:.1f}pt at {print_cm}cm ({os.path.basename(svg_path)})"
+    return (round(min_pt, 2) if min_pt < 999.0 else 0.0), None
+
+
+def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_words: int = 4) -> Dict[str, List[str]]:
+    if "matplotlib" in svg_content[:1500].lower():
+        return {}
+    root = ET.fromstring(svg_content)
+    vb = root.attrib.get("viewBox", "")
+    if vb:
+        _, _, vw, vh = [float(x) for x in vb.split()]
+    else:
+        vw = float(re.sub(r"[^0-9.]", "", root.attrib.get("width", "1000")))
+        vh = float(re.sub(r"[^0-9.]", "", root.attrib.get("height", "500")))
+
+    issues: Dict[str, List[str]] = {
+        "gloss_gradients": [],
+        "pill_boxes": [],
+        "decorative_stripes": [],
+        "long_arrow_labels": [],
+        "long_text_lines": [],
+        "dashed_excess": [],
+        "tilted_arrows": [],
+        "disconnected_endpoints": [],
+        "isolated_nodes": [],
+        "raw_ascii_math": [],
+        "flow_backtrack": [],
+        "decorative_placeholder_icon": [],
+        "undefined_markers": [],
+        "arrow_pileup": [],
+    }
+    defined_markers = set()
+    for el in root.iter():
+        if el.tag.split("}")[-1] == "marker":
+            mid = el.attrib.get("id", "").strip()
+            if mid:
+                defined_markers.add(mid)
+    seen_undef_markers = set()
+    dashed_count = 0
+    shapes = []           # (kind, x, y, w, h, cx, cy, r)
+    zones = []            # (x, y, w, h)
+    func_nodes = []       # (id_or_label, x, y, w, h)
+    icon_nodes = []       # (id_or_label, cx, cy, r)
+    arrows = []           # (p1, p2, all_pts, is_curved, is_dashed)
+
+    def _parse_path_pts(d_str: str) -> Tuple[List[Tuple[float, float]], bool]:
+        is_curved = bool(re.search(r"[QqCcAaSsTt]", d_str))
+        nums = [float(v) for v in re.findall(r"[-+]?\d*\.?\d+", d_str)]
+        pts = [(nums[i], nums[i + 1]) for i in range(0, len(nums) - 1, 2)]
+        return pts, is_curved
+
+    def walk(elem, in_graphic=False, parent_kind=""):
+        nonlocal dashed_count
+        tag = elem.tag.split("}")[-1]
+        is_graphic = in_graphic or (elem.attrib.get("data-role") == "graphic")
+        dkind = elem.attrib.get("data-kind", parent_kind)
+
+        # Tier-1 check: every marker-end / marker-start / marker-mid url(#id) must resolve in <defs>
+        for m_attr in ("marker-end", "marker-start", "marker-mid"):
+            m_val = elem.attrib.get(m_attr, "")
+            if m_val:
+                for ref_id in re.findall(r"url\(\s*#([A-Za-z0-9_.:-]+)\s*\)", m_val):
+                    if ref_id not in defined_markers and ref_id not in seen_undef_markers:
+                        seen_undef_markers.add(ref_id)
+                        issues["undefined_markers"].append(f"url(#{ref_id})")
+        st_val = elem.attrib.get("style", "")
+        if "marker" in st_val and "url(" in st_val:
+            for ref_id in re.findall(r"marker-(?:end|start|mid)\s*:\s*url\(\s*#([A-Za-z0-9_.:-]+)\s*\)", st_val):
+                if ref_id not in defined_markers and ref_id not in seen_undef_markers:
+                    seen_undef_markers.add(ref_id)
+                    issues["undefined_markers"].append(f"url(#{ref_id})")
+
+        if tag in ("radialGradient", "linearGradient", "feDropShadow"):
+            issues["gloss_gradients"].append(f"<{tag}>")
+        elif tag == "rect" and not is_graphic:
+            try:
+                x = float(elem.attrib.get("x", "0"))
+                y = float(elem.attrib.get("y", "0"))
+                w = float(elem.attrib.get("width", "0"))
+                h = float(elem.attrib.get("height", "0"))
+                rx = float(elem.attrib.get("rx", "0"))
+                fill_val = elem.attrib.get("fill", "none").strip().lower()
+                is_bg = (w >= vw * 0.96 and h >= vh * 0.96)
+                if not is_bg:
+                    shapes.append(("rect", x, y, w, h, x + w / 2, y + h / 2, 0.0))
+                    if dkind == "zone":
+                        zones.append((x, y, w, h))
+                    elif dkind in ("node", "data_stack", "micro", ""):
+                        if w >= 40 and h >= 28 and elem.attrib.get("data-role", "") not in ("legend", "banner"):
+                            func_nodes.append((elem.attrib.get("id", f"rect@{int(x)},{int(y)}"), x, y, w, h))
+                    if rx >= 10.0 and h <= 56.0:
+                        issues["pill_boxes"].append(f"rect(rx={rx:g}, h={h:g})")
+                    if elem.attrib.get("stroke-dasharray", "").strip():
+                        dashed_count += 1
+                    # 4-side decorative thick accent strip check (left, right, top, bottom)
+                    if fill_val not in ("none", "#ffffff", "white", "transparent"):
+                        if (1.5 <= w <= 12.0 and h >= 32.0) or (1.5 <= h <= 10.0 and w >= 44.0):
+                            issues["decorative_stripes"].append(f"stripe({w:g}x{h:g}@{int(x)},{int(y)})")
+            except ValueError:
+                pass
+        elif tag == "circle" and not is_graphic:
+            try:
+                cx = float(elem.attrib.get("cx", "0"))
+                cy = float(elem.attrib.get("cy", "0"))
+                r = float(elem.attrib.get("r", "0"))
+                if r >= 3.0:
+                    shapes.append(("circle", cx - r, cy - r, 2 * r, 2 * r, cx, cy, r))
+                if r >= 10.0:
+                    if dkind == "icon":
+                        icon_nodes.append((elem.attrib.get("id", f"icon@{int(cx)},{int(cy)}"), cx, cy, r))
+                    if dkind in ("circle", "icon", ""):
+                        func_nodes.append((elem.attrib.get("id", f"circ@{int(cx)},{int(cy)}"), cx - r, cy - r, 2 * r, 2 * r))
+            except ValueError:
+                pass
+        elif tag == "path" and elem.attrib.get("marker-end") and elem.attrib.get("data-role") != "axis":
+            d_str = elem.attrib.get("d", "")
+            pts, is_curved = _parse_path_pts(d_str)
+            is_dash = bool(elem.attrib.get("stroke-dasharray", "").strip())
+            if len(pts) >= 2:
+                arrows.append((pts[0], pts[-1], pts, is_curved, is_dash))
+                # Check straight segments for slight accidental tilt (1.5..18 deg off horizontal/vertical)
+                if not is_curved:
+                    for a, b in zip(pts[:-1], pts[1:]):
+                        dx, dy = abs(b[0] - a[0]), abs(b[1] - a[1])
+                        if math.hypot(dx, dy) >= 20.0:
+                            ang = math.degrees(math.atan2(dy, dx))
+                            if (1.5 < ang < 18.0) or (72.0 < ang < 88.5):
+                                issues["tilted_arrows"].append(f"angle={ang:.1f}deg ({int(a[0])},{int(a[1])}->{int(b[0])},{int(b[1])})")
+        elif tag == "line" and elem.attrib.get("marker-end") and elem.attrib.get("data-role") != "axis":
+            try:
+                p1 = (float(elem.attrib.get("x1", "0")), float(elem.attrib.get("y1", "0")))
+                p2 = (float(elem.attrib.get("x2", "0")), float(elem.attrib.get("y2", "0")))
+                is_dash = bool(elem.attrib.get("stroke-dasharray", "").strip())
+                arrows.append((p1, p2, [p1, p2], False, is_dash))
+                dx, dy = abs(p2[0] - p1[0]), abs(p2[1] - p1[1])
+                if math.hypot(dx, dy) >= 20.0:
+                    ang = math.degrees(math.atan2(dy, dx))
+                    if (1.5 < ang < 18.0) or (72.0 < ang < 88.5):
+                        issues["tilted_arrows"].append(f"angle={ang:.1f}deg ({int(p1[0])},{int(p1[1])}->{int(p2[0])},{int(p2[1])})")
+            except ValueError:
+                pass
+        elif tag == "text":
+            txt = " ".join("".join(elem.itertext()).split())
+            role = elem.attrib.get("data-role", "")
+            words = txt.split()
+            if role == "arrow-label" and len(words) > max_arrow_words:
+                issues["long_arrow_labels"].append(f"'{txt}' ({len(words)} words)")
+            elif role == "node" and len(words) > max_words_per_node:
+                issues["long_text_lines"].append(f"'{txt}' ({len(words)} words)")
+            if not re.search(r"https?://|\.(?:png|svg|csv|tsv|json|tex|pdf)\b", txt, flags=re.I):
+                if re.search(
+                    r"<=|>=|!=|(?<![A-Za-z0-9/\\])[A-Za-z]_[A-Za-z0-9]{1,5}\b|"
+                    r"(?<![A-Za-z0-9/\\])(?:CO2|NO2|SO2|H2O)(?![A-Za-z0-9])|"
+                    r"[\(,=]\s*(?:alpha|beta|gamma|delta|theta|lambda|sigma|omega|kappa|tau|rho|phi|psi|xi)\b",
+                    txt,
+                ):
+                    issues["raw_ascii_math"].append(f"'{txt[:36]}'")
+        for ch in elem:
+            walk(ch, is_graphic, dkind)
+
+    walk(root)
+    if dashed_count > 6:
+        issues["dashed_excess"].append(f"{dashed_count} dashed boxes (>6)")
+
+    # Endpoint attachment check: each arrow start/end must land near a shape border (stricter 16px on arrowheads)
+    if shapes and arrows:
+        for p1, p2, _, _, _ in arrows:
+            for tag_pt, pt, lim in (("start", p1, 22.0), ("end", p2, 16.0)):
+                best_d = 9999.0
+                for sk, x, y, w, h, cx, cy, r in shapes:
+                    d = _dist_pt_to_circle_border(pt[0], pt[1], cx, cy, r) if sk == "circle" else _dist_pt_to_rect_border(pt[0], pt[1], x, y, w, h)
+                    if d < best_d:
+                        best_d = d
+                if best_d > lim:
+                    issues["disconnected_endpoints"].append(f"{tag_pt}({int(pt[0])},{int(pt[1])}) dist={best_d:.0f}px")
+
+    # Isolated node check: standalone functional nodes outside a connected zone must touch >=1 arrow
+    if len(arrows) >= 2 and func_nodes:
+        all_endpts = [pt for p1, p2, _, _, _ in arrows for pt in (p1, p2)]
+        connected_zones = []
+        for zx, zy, zw, zh in zones:
+            if any(_dist_pt_to_bbox(px, py, zx, zy, zw, zh) <= 24.0 for px, py in all_endpts):
+                connected_zones.append((zx, zy, zw, zh))
+        for nid, nx, ny, nw, nh in func_nodes:
+            touches_arrow = any(_dist_pt_to_bbox(px, py, nx, ny, nw, nh) <= 26.0 for px, py in all_endpts)
+            in_conn_zone = any(
+                (nx >= zx - 6 and ny >= zy - 6 and nx + nw <= zx + zw + 6 and ny + nh <= zy + zh + 6)
+                for zx, zy, zw, zh in connected_zones
+            )
+            if not touches_arrow and not in_conn_zone:
+                issues["isolated_nodes"].append(nid)
+
+        # Disconnected decorative placeholder icon check (fails Text-Mask & visual-weight tests)
+        for iid, cx, cy, r in icon_nodes:
+            touches_icon = any(_dist_pt_to_circle_border(px, py, cx, cy, r) <= 26.0 for px, py in all_endpts)
+            if not touches_icon:
+                issues["decorative_placeholder_icon"].append(f"{iid}@{int(cx)},{int(cy)} (disconnected non-flow icon)")
+
+    # Outer-vs-Inner snake-flow direction alignment check (zero backtracking inside RTL lower-row zones)
+    if zones and arrows:
+        for zx, zy, zw, zh in zones:
+            in_right = False
+            out_left = False
+            in_left = False
+            out_right = False
+            inner_horiz = []
+            for p1, p2, _, is_curved, is_dash in arrows:
+                if is_curved or is_dash:
+                    continue
+                p1_in = (zx + 2 <= p1[0] <= zx + zw - 2 and zy + 2 <= p1[1] <= zy + zh - 2)
+                p2_in = (zx + 2 <= p2[0] <= zx + zw - 2 and zy + 2 <= p2[1] <= zy + zh - 2)
+                if p1_in and p2_in:
+                    if abs(p2[0] - p1[0]) >= 12.0 and abs(p2[1] - p1[1]) <= 10.0:
+                        inner_horiz.append((p1, p2))
+                else:
+                    # Check outer arrows crossing/touching left or right vertical walls
+                    if abs(p2[0] - (zx + zw)) <= 12.0 and zy <= p2[1] <= zy + zh and p1[0] > zx + zw + 10.0:
+                        in_right = True
+                    if abs(p1[0] - zx) <= 12.0 and zy <= p1[1] <= zy + zh and p2[0] < zx - 10.0:
+                        out_left = True
+                    if abs(p2[0] - zx) <= 12.0 and zy <= p2[1] <= zy + zh and p1[0] < zx - 10.0:
+                        in_left = True
+                    if abs(p1[0] - (zx + zw)) <= 12.0 and zy <= p1[1] <= zy + zh and p2[0] > zx + zw + 10.0:
+                        out_right = True
+            is_rtl_zone = (in_right or out_left) and not (in_left or out_right)
+            if is_rtl_zone:
+                for p1, p2 in inner_horiz:
+                    if p2[0] > p1[0] + 12.0:
+                        issues["flow_backtrack"].append(
+                            f"RTL zone({int(zx)},{int(zy)}) contains L->R arrow ({int(p1[0])},{int(p1[1])}->{int(p2[0])},{int(p2[1])})"
+                        )
+
+    # Arrow-rim pileup check: >= 3 distinct arrows terminating within 10.0 px of each other
+    if len(arrows) >= 3:
+        end_pts = [p2 for _, p2, _, _, _ in arrows]
+        visited_idx: set[int] = set()
+        for i in range(len(end_pts)):
+            if i in visited_idx:
+                continue
+            comp = [i]
+            visited_idx.add(i)
+            queue = [i]
+            while queue:
+                u = queue.pop()
+                for v in range(len(end_pts)):
+                    if v not in visited_idx and math.hypot(end_pts[u][0] - end_pts[v][0], end_pts[u][1] - end_pts[v][1]) <= 10.0:
+                        visited_idx.add(v)
+                        comp.append(v)
+                        queue.append(v)
+            if len(comp) >= 3:
+                cx = sum(end_pts[k][0] for k in comp) / len(comp)
+                cy = sum(end_pts[k][1] for k in comp) / len(comp)
+                issues["arrow_pileup"].append(f"{len(comp)} arrows terminate within 10px near ({int(cx)},{int(cy)})")
+
+    return issues
+
+
+def audit_png_image(png_path: str, max_neon_pct: float = 1.5) -> Tuple[Dict[str, float], List[str]]:
+    im = Image.open(png_path).convert("RGB")
+    arr = np.asarray(im, dtype=np.float32) / 255.0
+    h, w, _ = arr.shape
+    cmax = arr.max(axis=2)
+    cmin = arr.min(axis=2)
+    delta = cmax - cmin
+    sat = np.where(cmax > 1e-6, delta / np.maximum(cmax, 1e-6), 0.0)
+    val = cmax
+    neon_mask = (sat > 0.72) & (val > 0.68)
+    neon_pct = 100.0 * float(np.mean(neon_mask))
+
+    gray = np.asarray(im.convert("L"), dtype=np.float32)
+    non_white = gray < 248
+    ink_ratio = 100.0 * float(np.mean(non_white))
+    gray_std = float(np.std(gray[non_white])) if np.any(non_white) else 0.0
+
+    border_ink = bool(
+        np.any(gray[:2, :] < 235) or np.any(gray[-2:, :] < 235) or
+        np.any(gray[:, :2] < 235) or np.any(gray[:, -2:] < 235)
+    )
+
+    metrics = {
+        "width_px": float(w),
+        "height_px": float(h),
+        "neon_pct": round(neon_pct, 3),
+        "ink_pct": round(ink_ratio, 2),
+        "gray_contrast_std": round(gray_std, 2),
+        "border_clip": float(1 if border_ink else 0),
+    }
+    failures: List[str] = []
+    if w < 1000:
+        failures.append(f"Low horizontal resolution ({w}px < 1000px for crisp print)")
+    if neon_pct > max_neon_pct:
+        failures.append(f"High-saturation neon pixel ratio {neon_pct:.2f}% exceeds {max_neon_pct:.2f}%")
+    if ink_ratio < 1.5:
+        failures.append(f"Nearly blank image (ink ratio {ink_ratio:.2f}%)")
+    if np.any(non_white) and gray_std < 12.0:
+        failures.append(f"Low grayscale contrast (non-white luminance std {gray_std:.2f} < 12.0)")
+    if border_ink:
+        failures.append("Ink touches outer 2px image edge (potential label clipping)")
+    return metrics, failures
+
+
+def render_svg_to_png(
+    svg_path: str,
+    out_png: str,
+    print_cm: float = 15.8,
+    dpi: int = 600,
+    min_print_pt: float = 7.0,
+) -> Tuple[Dict[str, object], List[str]]:
+    from playwright.sync_api import sync_playwright
+
+    svg_content = open(svg_path, encoding="utf-8").read()
+    static_issues = audit_svg_static(svg_content)
+    failures: List[str] = []
+    for k, vals in static_issues.items():
+        if vals:
+            failures.append(f"{k}: {', '.join(vals[:4])}")
+
+    root = ET.fromstring(svg_content)
+    vb = root.attrib.get("viewBox", "")
+    if vb:
+        _, _, vw, vh = [float(x) for x in vb.split()]
+    else:
+        vw = float(re.sub(r"[^0-9.]", "", root.attrib.get("width", "1000")))
+        vh = float(re.sub(r"[^0-9.]", "", root.attrib.get("height", "500")))
+
+    target_px_w = max(1400, int(round((print_cm / 2.54) * dpi)))
+    scale = target_px_w / max(vw, 1.0)
+    dsf = min(4.0, max(2.0, scale))
+    vp_w = int(round(target_px_w / dsf))
+    vp_h = int(round((vh * scale) / dsf))
+
+    html = (
+        f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
+        f'html,body{{margin:0;padding:0;background:#fff;overflow:hidden;}}'
+        f'svg{{display:block;width:{vp_w}px;height:{vp_h}px;}}'
+        f'</style></head><body>{svg_content}</body></html>'
+    )
+
+    exe = find_browser_exe()
+    if not exe:
+        raise RuntimeError("No Chromium/Edge executable found for Playwright SVG rendering.")
+
+    is_mpl_svg = ("matplotlib" in svg_content[:1500].lower())
+    with sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=exe)
+        page = browser.new_page(viewport={"width": vp_w, "height": vp_h}, device_scale_factor=dsf)
+        page.set_content(html, wait_until="load")
+
+        dom_audit = page.evaluate(
+            """({printCm, vw, isMplSvg}) => {
+                const svg = document.querySelector('svg');
+                const sRect = svg.getBoundingClientRect();
+                const texts = Array.from(svg.querySelectorAll('text')).filter(t => !t.closest('defs'));
+                const boxes = [];
+                const clipped = [];
+                let minPrintPt = 999;
+                const ptPerCssPx = ((printCm / 2.54) * 72.0) / Math.max(sRect.width, 1);
+                for (const t of texts) {
+                    const txt = (t.textContent || '').trim();
+                    if (!txt) continue;
+                    const r = t.getBoundingClientRect();
+                    if (r.width <= 0 || r.height <= 0) continue;
+                    const styleFs = parseFloat(getComputedStyle(t).fontSize || t.getAttribute('font-size') || '12');
+                    const ctm = t.getScreenCTM ? t.getScreenCTM() : null;
+                    const scaleY = ctm ? Math.hypot(ctm.c, ctm.d) : (sRect.width / Math.max(vw, 1));
+                    const effPt = styleFs * scaleY * ptPerCssPx;
+                    if (effPt > 0.5 && effPt < minPrintPt) minPrintPt = effPt;
+                    const tol = 1.0;
+                    if (r.left < sRect.left - tol || r.right > sRect.right + tol || r.top < sRect.top - tol || r.bottom > sRect.bottom + tol) {
+                        clipped.push(txt);
+                    }
+                    const pGroup = t.closest('g');
+                    const idGroup = t.closest('g[id]');
+                    const axGroup = t.closest('g[id^="axes_"]');
+                    const trAttr = (t.getAttribute('transform') || '') + ' ' + (pGroup ? (pGroup.getAttribute('transform') || '') : '');
+                    const rotM = trAttr.match(/rotate\\s*\\(\\s*([-+]?\\d*\\.?\\d+)/i);
+                    const rotDeg = rotM ? (Math.abs(parseFloat(rotM[1])) % 360) : 0;
+                    const isRot = (rotDeg > 5 && rotDeg < 355);
+                    const gid = idGroup ? (idGroup.getAttribute('id') || '') : '';
+                    const axId = axGroup ? (axGroup.getAttribute('id') || '') : '';
+                    const inTick = Boolean(t.closest('g[id*="tick"]'));
+                    const inLegend = Boolean(t.closest('g[id^="legend_"]'));
+                    const cleanTxt = txt.replace(/\\s+/g, ' ').trim();
+                    boxes.push({txt: cleanTxt, role: t.getAttribute('data-role') || '', gid, axId, inTick, inLegend, isRot, l: r.left, r: r.right, t: r.top, b: r.bottom});
+                }
+                const overlaps = [];
+                const lineHits = [];
+                const zoneBorderHits = [];
+                const barLabelHits = [];
+                const spineHits = [];
+                if (!isMplSvg) {
+                    for (let i = 0; i < boxes.length; i++) {
+                        for (let j = i + 1; j < boxes.length; j++) {
+                            const a = boxes[i], b = boxes[j];
+                            const ox = Math.min(a.r, b.r) - Math.max(a.l, b.l);
+                            const oy = Math.min(a.b, b.b) - Math.max(a.t, b.t);
+                            if (ox > 2.5 && oy > 2.5) {
+                                overlaps.push(`${a.txt} <-> ${b.txt}`);
+                            }
+                        }
+                    }
+                    const arrows = Array.from(svg.querySelectorAll('path[marker-end], line[marker-end]'));
+                    const svgCtm = svg.getScreenCTM();
+                    for (const ar of arrows) {
+                        if (ar.getAttribute('data-role') === 'axis') continue;
+                        const pr = ar.getBoundingClientRect();
+                        const isHoriz = (pr.height <= 6 && pr.width >= 12);
+                        const isVert = (pr.width <= 6 && pr.height >= 12);
+                        if (isHoriz || isVert) {
+                            for (const b of boxes) {
+                                if (b.role === 'arrow-label') continue;
+                                const hits = (pr.right > b.l + 3 && pr.left < b.r - 3 && pr.bottom > b.t + 3 && pr.top < b.b - 3);
+                                if (hits) lineHits.push(b.txt);
+                            }
+                        } else if (ar.tagName.toLowerCase() === 'path' && ar.getTotalLength && svgCtm) {
+                            // Sample curved Bezier/diagonal connector paths to catch arrows slicing through labels
+                            const tlen = ar.getTotalLength();
+                            const elCtm = ar.getScreenCTM ? ar.getScreenCTM() : svgCtm;
+                            for (let k = 1; k <= 14; k++) {
+                                const pt = ar.getPointAtLength((tlen * k) / 15.0);
+                                const sx = pt.x * elCtm.a + pt.y * elCtm.c + elCtm.e;
+                                const sy = pt.x * elCtm.b + pt.y * elCtm.d + elCtm.f;
+                                for (const b of boxes) {
+                                    if (sx > b.l + 3 && sx < b.r - 3 && sy > b.t + 3 && sy < b.b - 3) {
+                                        lineHits.push(b.txt);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Check non-zone-title labels straddling vertical zone frame borders
+                    const zones = Array.from(svg.querySelectorAll('g[data-kind="zone"] > rect:not([data-role="graphic"])'));
+                    for (const zrEl of zones) {
+                        const sw = parseFloat(zrEl.getAttribute('stroke-width') || '0');
+                        if (sw <= 0 || zrEl.getAttribute('stroke') === 'none') continue;
+                        const zr = zrEl.getBoundingClientRect();
+                        for (const b of boxes) {
+                            if (b.role === 'zone') continue;
+                            if (b.b <= zr.top + 4 || b.t >= zr.bottom - 4) continue;
+                            const crossesLeft = (b.l < zr.left - 4 && b.r > zr.left + 4);
+                            const crossesRight = (b.l < zr.right - 4 && b.r > zr.right + 4);
+                            if (crossesLeft || crossesRight) {
+                                zoneBorderHits.push(b.txt);
+                            }
+                        }
+                    }
+                } else {
+                    // Check horizontal callout/bar/scatter/legend/title overlaps AND cross-axes rotated overlaps
+                    for (let i = 0; i < boxes.length; i++) {
+                        for (let j = i + 1; j < boxes.length; j++) {
+                            const a = boxes[i], b = boxes[j];
+                            if (a.gid && b.gid && a.gid === b.gid) continue;
+                            if (a.inLegend && b.inLegend) continue;
+                            const ox = Math.min(a.r, b.r) - Math.max(a.l, b.l);
+                            const oy = Math.min(a.b, b.b) - Math.max(a.t, b.t);
+                            if (a.isRot && b.isRot) {
+                                if (a.inTick || b.inTick) continue;
+                                if (a.axId && b.axId && a.axId === b.axId) continue;
+                                if (ox > 2.5 && oy > 4.0) {
+                                    overlaps.push(`${a.txt.slice(0, 26)} <-> ${b.txt.slice(0, 26)}`);
+                                }
+                                continue;
+                            }
+                            if (a.isRot || b.isRot) {
+                                const rotBox = a.isRot ? a : b;
+                                const othBox = a.isRot ? b : a;
+                                if (!rotBox.inTick && othBox.inTick && ox > 4.5 && oy > 4.5) {
+                                    overlaps.push(`${rotBox.txt.slice(0, 26)} <-> ${othBox.txt.slice(0, 26)}`);
+                                }
+                                continue;
+                            }
+                            if (a.inTick || b.inTick) continue;
+                            // Tight check for same-axes non-tick, non-legend labels including >=2-char bar/scatter values
+                            if (!a.inLegend && !b.inLegend && a.axId && a.axId === b.axId && a.txt.length >= 2 && b.txt.length >= 2) {
+                                const vIn = Math.min(2.0, Math.min(a.b - a.t, b.b - b.t) * 0.14);
+                                const oyInk = Math.min(a.b - vIn, b.b - vIn) - Math.max(a.t + vIn, b.t + vIn);
+                                if (ox > 2.5 && oyInk > 2.5) {
+                                    overlaps.push(`${a.txt.slice(0, 26)} <-> ${b.txt.slice(0, 26)}`);
+                                }
+                                continue;
+                            }
+                            if (a.txt.length < 2 && b.txt.length < 2) continue;
+                            if (ox > 5.0 && oy > 5.0) {
+                                overlaps.push(`${a.txt.slice(0, 26)} <-> ${b.txt.slice(0, 26)}`);
+                            }
+                        }
+                    }
+
+                    // Helper: Liang-Barsky segment-vs-rectangle intersection length
+                    const svgCtm = svg.getScreenCTM();
+                    const segIntersectsRect = (x0, y0, x1, y1, rl, rr, rt, rb) => {
+                        if (rr <= rl || rb <= rt) return 0.0;
+                        let t0 = 0.0, t1 = 1.0;
+                        const dx = x1 - x0, dy = y1 - y0;
+                        const checks = [
+                            [-dx, x0 - rl], [dx, rr - x0],
+                            [-dy, y0 - rt], [dy, rb - y0],
+                        ];
+                        for (const [p, q] of checks) {
+                            if (Math.abs(p) < 1e-9) {
+                                if (q < 0) return 0.0;
+                            } else {
+                                const r = q / p;
+                                if (p < 0) {
+                                    if (r > t1) return 0.0;
+                                    if (r > t0) t0 = r;
+                                } else {
+                                    if (r < t0) return 0.0;
+                                    if (r < t1) t1 = r;
+                                }
+                            }
+                        }
+                        if (t1 <= t0) return 0.0;
+                        return Math.hypot((t1 - t0) * dx, (t1 - t0) * dy);
+                    };
+
+                    // Helper: distinguish true bar/boxplot rectangles from map polygons or curved arrows
+                    const isAxisAlignedRectPath = (dStr) => {
+                        if (!dStr || /[QqCcAaSsTt]/.test(dStr) || !/[Zz]\\s*$/.test(dStr.trim())) return false;
+                        const nums = dStr.match(/[-+]?\\d*\\.?\\d+(?:[eE][-+]?\\d+)?/g);
+                        if (!nums || nums.length < 8 || nums.length > 12 || nums.length % 2 !== 0) return false;
+                        const pts = [];
+                        for (let i = 0; i < nums.length; i += 2) {
+                            pts.push([parseFloat(nums[i]), parseFloat(nums[i + 1])]);
+                        }
+                        for (let i = 0; i < pts.length; i++) {
+                            const pa = pts[i], pb = pts[(i + 1) % pts.length];
+                            if (Math.abs(pa[0] - pb[0]) > 0.5 && Math.abs(pa[1] - pb[1]) > 0.5) return false;
+                        }
+                        return true;
+                    };
+
+                    const axGroups = Array.from(svg.querySelectorAll('g[id^="axes_"]'));
+                    for (const axGroup of axGroups) {
+                        const axId = axGroup.getAttribute('id') || '';
+                        const bgPatch = axGroup.querySelector('g[id^="patch_"]');
+                        const ar = bgPatch ? bgPatch.getBoundingClientRect() : axGroup.getBoundingClientRect();
+                        if (ar.width < 30 || ar.height < 30) continue;
+
+                        const dataPaths = Array.from(axGroup.querySelectorAll('g[id^="line2d_"] path')).filter(p => {
+                            if (p.closest('defs') || p.closest('g[id^="legend_"]') || p.closest('g[id*="tick"]')) return false;
+                            if (!p.getTotalLength || p.getTotalLength() < 18) return false;
+                            const st = getComputedStyle(p);
+                            if (st.stroke === 'none') return false;
+                            const sw = parseFloat(st.strokeWidth || '1');
+                            const op = parseFloat(st.strokeOpacity || '1') * parseFloat(st.opacity || '1');
+                            return sw >= 0.8 && op >= 0.35;
+                        });
+
+                        // Identify filled rectangular bar/box patches AND visible spines in this axes
+                        const barPatches = [];
+                        const spines = {left: null, right: null, top: null, bottom: null};
+                        for (const pg of axGroup.querySelectorAll('g[id^="patch_"]')) {
+                            if (pg.closest('g[id^="legend_"]') || pg.closest('g[id^="text_"]') || pg.closest('g[id*="tick"]')) continue;
+                            const path = pg.querySelector('path');
+                            if (!path) continue;
+                            const pr = pg.getBoundingClientRect();
+                            const st = getComputedStyle(path);
+                            const fill = (st.fill || 'none').trim().toLowerCase();
+                            const stroke = (st.stroke || 'none').trim().toLowerCase();
+                            const fop = parseFloat(st.fillOpacity || '1') * parseFloat(st.opacity || '1');
+
+                            if (fill === 'none' && stroke !== 'none') {
+                                if (pr.width <= 2.5 && pr.height >= ar.height * 0.85) {
+                                    if (Math.abs(pr.left - ar.left) <= 3.0) spines.left = pr.left;
+                                    if (Math.abs(pr.right - ar.right) <= 3.0) spines.right = pr.right;
+                                }
+                                if (pr.height <= 2.5 && pr.width >= ar.width * 0.85) {
+                                    if (Math.abs(pr.top - ar.top) <= 3.0) spines.top = pr.top;
+                                    if (Math.abs(pr.bottom - ar.bottom) <= 3.0) spines.bottom = pr.bottom;
+                                }
+                                continue;
+                            }
+                            if (fill === 'none' || fill === 'transparent' || fill === 'rgba(0, 0, 0, 0)') continue;
+                            if (fill === 'rgb(255, 255, 255)' && stroke === 'none') continue;
+                            if (fop < 0.40) continue;
+                            if (pr.width < 2.0 || pr.height < 2.0) continue;
+                            if (pr.width >= ar.width * 0.85 && pr.height >= ar.height * 0.85) continue;
+                            if (pr.width >= ar.width * 0.98 || pr.height >= ar.height * 0.98) continue;
+                            if (isAxisAlignedRectPath(path.getAttribute('d') || '')) {
+                                barPatches.push({id: pg.getAttribute('id') || '', l: pr.left, r: pr.right, t: pr.top, b: pr.bottom, w: pr.width, h: pr.height});
+                            }
+                        }
+
+                        // Collect visible scatter markers (PathCollection) inside this axes
+                        const scatterPts = [];
+                        for (const el of axGroup.querySelectorAll('g[id^="PathCollection_"] use, g[id^="PathCollection_"] path')) {
+                            if (el.closest('defs') || el.closest('g[id^="legend_"]')) continue;
+                            const sr = el.getBoundingClientRect();
+                            if (sr.width <= 0 || sr.height <= 0) continue;
+                            if (sr.width > ar.width * 0.25 || sr.height > ar.height * 0.25) continue;
+                            const scx = (sr.left + sr.right) / 2.0, scy = (sr.top + sr.bottom) / 2.0;
+                            if (scx >= ar.left && scx <= ar.right && scy >= ar.top && scy <= ar.bottom) {
+                                scatterPts.push({cx: scx, cy: scy});
+                            }
+                        }
+
+                        // 1. Legend-over-data occlusion (curves, bars/boxes, scatter markers) clipped to axes box
+                        const legends = Array.from(axGroup.querySelectorAll('g[id^="legend_"]'));
+                        for (const lg of legends) {
+                            const lrect = lg.getBoundingClientRect();
+                            if (lrect.width < 20 || lrect.height < 14) continue;
+                            const lid = lg.getAttribute('id') || 'legend';
+                            const pad = 2.0;
+                            const ll = Math.max(lrect.left + pad, ar.left);
+                            const lrr = Math.min(lrect.right - pad, ar.right);
+                            const lt = Math.max(lrect.top + pad, ar.top);
+                            const lb = Math.min(lrect.bottom - pad, ar.bottom);
+                            if (lrr <= ll || lb <= lt) continue;
+
+                            // 1a. Legend vs plotted curves (Liang-Barsky + 64 samples)
+                            for (const dp of dataPaths) {
+                                const dpr = dp.getBoundingClientRect();
+                                if (dpr.right < ll || dpr.left > lrr || dpr.bottom < lt || dpr.top > lb) continue;
+                                const tlen = dp.getTotalLength();
+                                const elCtm = dp.getScreenCTM ? dp.getScreenCTM() : svgCtm;
+                                let hitLen = 0.0;
+                                let insideHits = 0;
+                                let prev = null;
+                                const samples = 64;
+                                for (let k = 0; k <= samples; k++) {
+                                    const pt = dp.getPointAtLength((tlen * k) / samples);
+                                    const sx = pt.x * elCtm.a + pt.y * elCtm.c + elCtm.e;
+                                    const sy = pt.x * elCtm.b + pt.y * elCtm.d + elCtm.f;
+                                    if (sx > ll && sx < lrr && sy > lt && sy < lb) {
+                                        insideHits++;
+                                    }
+                                    if (prev !== null) {
+                                        hitLen += segIntersectsRect(prev[0], prev[1], sx, sy, ll, lrr, lt, lb);
+                                    }
+                                    prev = [sx, sy];
+                                }
+                                if (hitLen >= 3.0 || insideHits >= 1) {
+                                    lineHits.push(`legend_occludes_curve(${lid})`);
+                                    break;
+                                }
+                            }
+
+                            // 1b. Legend vs filled bar/box patches
+                            for (const bp of barPatches) {
+                                const ox = Math.min(lrr, bp.r) - Math.max(ll, bp.l);
+                                const oy = Math.min(lb, bp.b) - Math.max(lt, bp.t);
+                                if (ox > 2.0 && oy > 2.0) {
+                                    lineHits.push(`legend_occludes_bar(${lid})`);
+                                    break;
+                                }
+                            }
+
+                            // 1c. Legend vs scatter markers
+                            for (const sp of scatterPts) {
+                                if (sp.cx > ll && sp.cx < lrr && sp.cy > lt && sp.cy < lb) {
+                                    lineHits.push(`legend_occludes_scatter(${lid})`);
+                                    break;
+                                }
+                            }
+                        }
+
+                        // 2. Inner ax.text() checks: bar-label collisions, curve/reference-line slicing, spine & tick collisions
+                        const innerTexts = boxes.filter(b => {
+                            if (b.axId !== axId) return false;
+                            if (b.inTick || b.inLegend || b.isRot) return false;
+                            if (b.txt.length < 2) return false;
+                            const cx = (b.l + b.r) / 2.0, cy = (b.t + b.b) / 2.0;
+                            return (cx > ar.left - 8 && cx < ar.right + 8 && cy > ar.top - 4 && cy < ar.bottom + 4);
+                        });
+                        const axTicks = boxes.filter(b => b.axId === axId && b.inTick);
+
+                        for (const tb of innerTexts) {
+                            const cx = (tb.l + tb.r) / 2.0, cy = (tb.t + tb.b) / 2.0;
+                            const vIn = Math.min(2.5, (tb.b - tb.t) * 0.16);
+
+                            // 2a. Bar-value label grazing neighboring bar OR overflowing own narrow bar
+                            for (const bp of barPatches) {
+                                const ox = Math.min(tb.r, bp.r) - Math.max(tb.l, bp.l);
+                                const oy = Math.min(tb.b - vIn, bp.b) - Math.max(tb.t + vIn, bp.t);
+                                if (ox <= 0 || oy <= 0) continue;
+                                const centeredInBar = (cx >= bp.l && cx <= bp.r && cy >= bp.t && cy <= bp.b);
+                                if (!centeredInBar && ox > 1.5 && oy > 1.5) {
+                                    barLabelHits.push(`bar_label_hits_bar(${tb.txt.slice(0, 20)})`);
+                                    break;
+                                }
+                                if (centeredInBar && (tb.l < bp.l - 2.5 || tb.r > bp.r + 2.5)) {
+                                    barLabelHits.push(`bar_label_overflows_bar(${tb.txt.slice(0, 20)})`);
+                                    break;
+                                }
+                            }
+
+                            // 2b. Inner text sliced by plotted line2d_ data/reference curves
+                            const rl = Math.max(tb.l + 2.0, ar.left);
+                            const rr = Math.min(tb.r - 2.0, ar.right);
+                            const rt = Math.max(tb.t + 2.0, ar.top);
+                            const rb = Math.min(tb.b - 2.0, ar.bottom);
+                            if (rr > rl && rb > rt) {
+                                for (const dp of dataPaths) {
+                                    const dpr = dp.getBoundingClientRect();
+                                    if (dpr.right < rl || dpr.left > rr || dpr.bottom < rt || dpr.top > rb) continue;
+                                    const tlen = dp.getTotalLength();
+                                    const elCtm = dp.getScreenCTM ? dp.getScreenCTM() : svgCtm;
+                                    const samples = 64;
+                                    let hitLen = 0.0;
+                                    let prev = null;
+                                    for (let k = 0; k <= samples; k++) {
+                                        const pt = dp.getPointAtLength((tlen * k) / samples);
+                                        const sx = pt.x * elCtm.a + pt.y * elCtm.c + elCtm.e;
+                                        const sy = pt.x * elCtm.b + pt.y * elCtm.d + elCtm.f;
+                                        if (prev !== null) {
+                                            hitLen += segIntersectsRect(prev[0], prev[1], sx, sy, rl, rr, rt, rb);
+                                        }
+                                        prev = [sx, sy];
+                                    }
+                                    if (hitLen >= 4.0) {
+                                        lineHits.push(`callout_over_curve(${tb.txt.slice(0, 26)})`);
+                                        break;
+                                    }
+                                }
+                            }
+
+                            // 2c. Inner text crossing or straddling visible axes spines
+                            if (tb.b - vIn > ar.top + 1.5 && tb.t + vIn < ar.bottom - 1.5) {
+                                if (spines.left !== null && tb.l < spines.left + 1.5 && tb.r > spines.left - 1.5) {
+                                    spineHits.push(`text_hits_spine(${tb.txt.slice(0, 22)})`);
+                                } else if (spines.right !== null && tb.l < spines.right + 1.5 && tb.r > spines.right - 1.5) {
+                                    spineHits.push(`text_hits_spine(${tb.txt.slice(0, 22)})`);
+                                }
+                            }
+                            if (tb.r > ar.left + 1.5 && tb.l < ar.right - 1.5) {
+                                if (spines.top !== null && tb.t + vIn < spines.top + 1.5 && tb.b - vIn > spines.top - 1.5) {
+                                    spineHits.push(`text_hits_spine(${tb.txt.slice(0, 22)})`);
+                                } else if (spines.bottom !== null && tb.t + vIn < spines.bottom + 1.5 && tb.b - vIn > spines.bottom - 1.5) {
+                                    spineHits.push(`text_hits_spine(${tb.txt.slice(0, 22)})`);
+                                }
+                            }
+
+                            // 2d. Inner text colliding with tick labels
+                            for (const tk of axTicks) {
+                                const ox = Math.min(tb.r, tk.r) - Math.max(tb.l, tk.l);
+                                const oy = Math.min(tb.b - vIn, tk.b - 1.5) - Math.max(tb.t + vIn, tk.t + 1.5);
+                                if (ox > 2.5 && oy > 2.5) {
+                                    overlaps.push(`text_hits_tick(${tb.txt.slice(0, 18)} <-> ${tk.txt.slice(0, 12)})`);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                return {
+                    textCount: boxes.length,
+                    clipped,
+                    overlaps: [...new Set(overlaps)],
+                    lineHits: [...new Set(lineHits)],
+                    zoneBorderHits: [...new Set(zoneBorderHits)],
+                    barLabelHits: [...new Set(barLabelHits)],
+                    spineHits: [...new Set(spineHits)],
+                    minPrintPt: minPrintPt < 999 ? minPrintPt : 0,
+                };
+            }""",
+            {"printCm": print_cm, "vw": vw, "isMplSvg": is_mpl_svg},
+        )
+        os.makedirs(os.path.dirname(os.path.abspath(out_png)), exist_ok=True)
+        page.screenshot(path=out_png, type="png")
+        browser.close()
+
+    if dom_audit["clipped"]:
+        failures.append(f"Clipped SVG text: {dom_audit['clipped'][:4]}")
+    if dom_audit["overlaps"]:
+        failures.append(f"Overlapping SVG text: {dom_audit['overlaps'][:4]}")
+    if dom_audit["lineHits"]:
+        failures.append(f"Connector line crosses text: {dom_audit['lineHits'][:4]}")
+    if dom_audit.get("zoneBorderHits"):
+        failures.append(f"Label crosses zone border: {dom_audit['zoneBorderHits'][:4]}")
+    if dom_audit.get("barLabelHits"):
+        failures.append(f"Bar label collision/bleeding: {dom_audit['barLabelHits'][:4]}")
+    if dom_audit.get("spineHits"):
+        failures.append(f"Text hits axes spine: {dom_audit['spineHits'][:4]}")
+    if dom_audit["textCount"] > 0 and dom_audit["minPrintPt"] < min_print_pt:
+        failures.append(f"Minimum printed font {dom_audit['minPrintPt']:.2f}pt < {min_print_pt:.1f}pt at {print_cm}cm")
+
+    im = Image.open(out_png)
+    im.save(out_png, dpi=(dpi, dpi))
+    px_metrics, px_fails = audit_png_image(out_png)
+    failures.extend(px_fails)
+    report = {**dom_audit, **px_metrics}
+    return report, failures
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Render & audit MCM/ICM SVG or PNG figures at 600 DPI.")
+    ap.add_argument("input_path", help="Input .svg or .png file")
+    ap.add_argument("output_png", help="Output 600-DPI color PNG file")
+    ap.add_argument("--print-cm", type=float, default=15.8, help="Target LaTeX print width in cm")
+    ap.add_argument("--gray-out", type=str, default=None, help="Output grayscale PNG path")
+    ap.add_argument("--min-print-pt", type=float, default=7.0, help="Minimum printed font size in pt")
+    ap.add_argument("--max-neon-pct", type=float, default=1.5, help="Maximum neon pixel percentage")
+    args = ap.parse_args()
+
+    ext = os.path.splitext(args.input_path)[1].lower()
+    if ext == ".svg":
+        report, failures = render_svg_to_png(args.input_path, args.output_png, args.print_cm, 600, args.min_print_pt)
+    else:
+        if os.path.abspath(args.input_path) != os.path.abspath(args.output_png):
+            os.makedirs(os.path.dirname(os.path.abspath(args.output_png)), exist_ok=True)
+            Image.open(args.input_path).save(args.output_png, dpi=(600, 600))
+        report, failures = audit_png_image(args.output_png, args.max_neon_pct)
+
+    gray_out = args.gray_out or (os.path.splitext(args.output_png)[0] + "_gray.png")
+    os.makedirs(os.path.dirname(os.path.abspath(gray_out)), exist_ok=True)
+    Image.open(args.output_png).convert("L").save(gray_out, dpi=(600, 600))
+
+    print(f"[AUDIT] {os.path.basename(args.input_path)} -> {report}")
+    if failures:
+        for f in failures:
+            print(f"  [FAIL] {f}")
+        return 1
+    print("  [PASS] All visual restraint, geometry, and typography gates satisfied.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

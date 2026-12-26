@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="510" viewBox="0 0 960 510">
+<rect width="960" height="510" fill="#FFFFFF"/>
+<defs>
+<marker id="arrow_primary" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#141D26"/></marker>
+<marker id="arrow_accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#943A2E"/></marker>
+<marker id="arrow_normal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#374754"/></marker>
+<marker id="arrow_substep" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#5C6B78"/></marker>
+<marker id="arrow_feedback" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#74828E"/></marker>
+</defs>
+<g id="zone_4" data-kind="zone">
+<rect x="16.0" y="66.0" width="210.0" height="428.0" rx="4" fill="#F4F7FB" stroke="#6B7C8C" stroke-width="1.3" stroke-dasharray="6,4"/>
+<text x="121.0" y="90.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.8" font-weight="700" fill="#1D3557" data-role="zone">Data &amp; Frame</text>
+</g>
+<g id="zone_9" data-kind="zone">
+<rect x="254.0" y="66.0" width="468.0" height="190.0" rx="4" fill="#F5FAFC" stroke="#6B7C8C" stroke-width="1.3" stroke-dasharray="6,4"/>
+<text x="488.0" y="90.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.8" font-weight="700" fill="#1D3557" data-role="zone">Model I: Governing Physical Dynamics</text>
+</g>
+<g id="zone_13" data-kind="zone">
+<rect x="254.0" y="304.0" width="468.0" height="190.0" rx="4" fill="#F4F7FB" stroke="#6B7C8C" stroke-width="1.3" stroke-dasharray="6,4"/>
+<text x="488.0" y="328.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.8" font-weight="700" fill="#1D3557" data-role="zone">Model II: Regime Evolution &amp; Control</text>
+</g>
+<g id="zone_17" data-kind="zone">
+<rect x="750.0" y="66.0" width="194.0" height="428.0" rx="4" fill="#FBF6F5" stroke="#6B7C8C" stroke-width="1.3"/>
+<text x="847.0" y="90.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.8" font-weight="700" fill="#1D3557" data-role="zone">Sensitivity</text>
+</g>
+<rect x="16.0" y="14.0" width="210.0" height="36.0" rx="3" fill="#1D3557" stroke="#1D3557" stroke-width="1.4"/>
+<rect x="254.0" y="14.0" width="468.0" height="36.0" rx="3" fill="#1D3557" stroke="#1D3557" stroke-width="1.4"/>
+<rect x="750.0" y="14.0" width="194.0" height="36.0" rx="3" fill="#457B9D" stroke="#1D3557" stroke-width="1.4"/>
+<circle cx="121.0" cy="140.0" r="22.0" fill="#DCE6F2" stroke="#1D3557" stroke-width="1.6"/>
+<path d="M 113.3,145.3 L 113.3,132.3 M 113.3,145.3 L 129.3,145.3 M 113.3,145.3 L 125.2,135.8" fill="none" stroke="#1D3557" stroke-width="1.9" data-role="graphic"/>
+<rect x="32.0" y="186.0" width="178.0" height="72.0" rx="3.0" fill="#EAEFF3" stroke="#4A5560" stroke-width="1.5"/><g data-role="graphic"><rect x="32.0" y="186.0" width="178.0" height="14.0" rx="2.0" fill="#4A5560" stroke="none"/><line x1="42.0" y1="207.0" x2="200.0" y2="207.0" stroke="#4A5560" stroke-width="0.9" opacity="0.35"/></g>
+<rect x="30.0" y="286.0" width="182.0" height="66.0" rx="3.0" fill="#FFFFFF" stroke="#1D3557" stroke-width="1.4"/>
+<rect x="30.0" y="386.0" width="182.0" height="66.0" rx="3.0" fill="#FFFFFF" stroke="#1D3557" stroke-width="1.4"/>
+<rect x="271.0" y="112.0" width="134.0" height="124.0" rx="3.0" fill="#FFFFFF" stroke="#1D3557" stroke-width="1.4"/>
+<rect x="421.0" y="112.0" width="134.0" height="124.0" rx="3.0" fill="#DCE6F2" stroke="#1D3557" stroke-width="2.2"/>
+<rect x="571.0" y="112.0" width="134.0" height="124.0" rx="3.0" fill="#FFFFFF" stroke="#1D3557" stroke-width="1.4"/>
+<rect x="271.0" y="350.0" width="134.0" height="124.0" rx="3.0" fill="#E2EFF5" stroke="#457B9D" stroke-width="2.2"/>
+<rect x="421.0" y="350.0" width="134.0" height="124.0" rx="3.0" fill="#FFFFFF" stroke="#1D3557" stroke-width="1.4"/>
+<rect x="571.0" y="350.0" width="134.0" height="124.0" rx="3.0" fill="#FFFFFF" stroke="#1D3557" stroke-width="1.4"/>
+<rect x="764.0" y="108.0" width="166.0" height="102.0" rx="3" fill="#FFFFFF" stroke="#1D3557" stroke-width="1.3"/>
+<polyline points="776.0,116.0 776.0,190.0 918.0,190.0" fill="none" stroke="#33414E" stroke-width="1.3" data-role="graphic"/>
+<polyline points="779.0,176.1 788.1,172.2 797.1,165.4 806.2,155.1 815.3,142.9 824.3,131.9 833.4,126.0 842.5,127.5 851.5,135.9 860.6,147.9 869.7,159.6 878.7,168.5 887.8,174.1 896.9,177.0 905.9,178.2 915.0,178.7" fill="none" stroke="#1D3557" stroke-width="2.1" data-role="graphic"/>
+<polyline points="779.0,176.8 788.1,175.0 797.1,172.1 806.2,168.0 815.3,162.7 824.3,156.6 833.4,150.8 842.5,146.1 851.5,143.6 860.6,143.9 869.7,146.9 878.7,151.9 887.8,157.9 896.9,163.8 905.9,168.9 915.0,172.8" fill="none" stroke="#A64438" stroke-width="1.6" stroke-dasharray="4,2" data-role="graphic"/>
+<rect x="764.0" y="240.0" width="166.0" height="98.0" rx="3.0" fill="#FFFFFF" stroke="#1D3557" stroke-width="1.4"/>
+<rect x="764.0" y="374.0" width="166.0" height="98.0" rx="3.0" fill="#FFFFFF" stroke="#1D3557" stroke-width="1.4"/>
+<path d="M 226.0,32.0 L 254.0,32.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
+<path d="M 722.0,32.0 L 750.0,32.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
+<path d="M 121.0,162.0 L 121.0,186.0" fill="none" stroke="#5C6B78" stroke-width="1.5" marker-end="url(#arrow_substep)"/>
+<path d="M 121.0,258.0 L 121.0,286.0" fill="none" stroke="#5C6B78" stroke-width="1.5" marker-end="url(#arrow_substep)"/>
+<path d="M 121.0,352.0 L 121.0,386.0" fill="none" stroke="#5C6B78" stroke-width="1.5" marker-end="url(#arrow_substep)"/>
+<path d="M 405.0,174.0 L 421.0,174.0" fill="none" stroke="#374754" stroke-width="1.9" marker-end="url(#arrow_normal)"/>
+<path d="M 555.0,174.0 L 571.0,174.0" fill="none" stroke="#374754" stroke-width="1.9" marker-end="url(#arrow_normal)"/>
+<path d="M 405.0,412.0 L 421.0,412.0" fill="none" stroke="#374754" stroke-width="1.9" marker-end="url(#arrow_normal)"/>
+<path d="M 555.0,412.0 L 571.0,412.0" fill="none" stroke="#374754" stroke-width="1.9" marker-end="url(#arrow_normal)"/>
+<path d="M 226.0,160.0 L 254.0,160.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
+<path d="M 226.0,400.0 L 254.0,400.0" fill="none" stroke="#374754" stroke-width="1.9" marker-end="url(#arrow_normal)"/>
+<path d="M 488.0,256.0 L 488.0,304.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
+<path d="M 847.0,210.0 L 847.0,240.0" fill="none" stroke="#374754" stroke-width="1.9" marker-end="url(#arrow_normal)"/>
+<path d="M 847.0,338.0 L 847.0,374.0" fill="none" stroke="#374754" stroke-width="1.9" marker-end="url(#arrow_normal)"/>
+<path d="M 722.0,160.0 L 750.0,160.0" fill="none" stroke="#943A2E" stroke-width="2.5" marker-end="url(#arrow_accent)"/>
+<path d="M 722.0,400.0 L 750.0,400.0" fill="none" stroke="#943A2E" stroke-width="2.5" marker-end="url(#arrow_accent)"/>
+<text x="121.0" y="38.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17.5" font-weight="700" fill="#FFFFFF" data-role="node">Stage I: Setup</text>
+<text x="488.0" y="38.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17.5" font-weight="700" fill="#FFFFFF" data-role="node">Stage II: Governing Models</text>
+<text x="847.0" y="38.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17.5" font-weight="700" fill="#FFFFFF" data-role="node">Stage III: Audit</text>
+<text x="121.0" y="110.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15.6" font-weight="700" fill="#16202A">System Frame</text>
+<text x="121.0" y="226.5" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.0" font-weight="700" fill="#141C24" data-role="node">Field Survey</text>
+<text x="121.0" y="246.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Sensor Data</text>
+<text x="121.0" y="314.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Mesh &amp; Grid</text>
+<text x="121.0" y="334.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Calibration</text>
+<text x="121.0" y="414.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Boundary</text>
+<text x="121.0" y="434.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Conditions</text>
+<text x="338.0" y="169.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">State-Space</text>
+<text x="338.0" y="189.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">ODE / PDE</text>
+<text x="488.0" y="169.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Coupled Flux</text>
+<text x="488.0" y="189.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Equilibrium</text>
+<text x="638.0" y="169.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Stability</text>
+<text x="638.0" y="189.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Verification</text>
+<text x="338.0" y="407.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Control Input</text>
+<text x="338.0" y="427.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Trajectory</text>
+<text x="488.0" y="407.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Multi-Phase</text>
+<text x="488.0" y="427.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Integration</text>
+<text x="638.0" y="407.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Optimal Cost</text>
+<text x="638.0" y="427.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Readout</text>
+<text x="500.0" y="285.0" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="15.5" font-weight="700" fill="#141D26" stroke="#FFFFFF" stroke-width="3.6" paint-order="stroke" data-role="arrow-label">Calibrated Dynamics</text>
+<text x="847.0" y="204.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15.6" font-weight="700" fill="#1D3557">Param Sweep</text>
+<text x="847.0" y="284.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Parameter</text>
+<text x="847.0" y="304.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Elasticity</text>
+<text x="847.0" y="418.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Monte Carlo</text>
+<text x="847.0" y="438.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Robustness</text>
+</svg>

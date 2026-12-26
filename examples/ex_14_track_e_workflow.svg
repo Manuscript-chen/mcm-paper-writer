@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="520" viewBox="0 0 960 520">
+<rect width="960" height="520" fill="#FFFFFF"/>
+<defs>
+<marker id="arrow_primary" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#141D26"/></marker>
+<marker id="arrow_accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#943A2E"/></marker>
+<marker id="arrow_normal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#374754"/></marker>
+<marker id="arrow_substep" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#5C6B78"/></marker>
+<marker id="arrow_feedback" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#74828E"/></marker>
+</defs>
+<g id="zone_1" data-kind="zone">
+<rect x="16.0" y="14.0" width="928.0" height="134.0" rx="4" fill="#F2F7F4" stroke="#697B73" stroke-width="1.3"/>
+<text x="480.0" y="38.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.8" font-weight="700" fill="#1E4D3B" data-role="zone">Stage I: Environmental, Climate &amp; Human Drivers</text>
+</g>
+<g id="zone_5" data-kind="zone">
+<rect x="16.0" y="182.0" width="462.0" height="204.0" rx="4" fill="#F5FAF7" stroke="#697B73" stroke-width="1.3" stroke-dasharray="6,4"/>
+<text x="247.0" y="206.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.8" font-weight="700" fill="#1E4D3B" data-role="zone">Stage II-A: Coupled Dynamical System</text>
+</g>
+<g id="zone_8" data-kind="zone">
+<rect x="506.0" y="182.0" width="438.0" height="204.0" rx="4" fill="#F2F7F4" stroke="#697B73" stroke-width="1.3" stroke-dasharray="6,4"/>
+<text x="725.0" y="206.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.8" font-weight="700" fill="#1E4D3B" data-role="zone">Stage II-B: Sustainability &amp; Stability Index</text>
+</g>
+<rect x="32.0" y="52.0" width="248.0" height="82.0" rx="3.0" fill="#EBEFED" stroke="#586660" stroke-width="1.5"/><g data-role="graphic"><rect x="32.0" y="52.0" width="248.0" height="14.0" rx="2.0" fill="#586660" stroke="none"/><line x1="42.0" y1="73.0" x2="270.0" y2="73.0" stroke="#586660" stroke-width="0.9" opacity="0.35"/></g>
+<rect x="316.0" y="52.0" width="286.0" height="82.0" rx="3.0" fill="#FFFFFF" stroke="#1E4D3B" stroke-width="1.4"/>
+<rect x="638.0" y="50.0" width="290.0" height="86.0" rx="3" fill="#FFFFFF" stroke="#1E4D3B" stroke-width="1.3"/>
+<polyline points="650.0,58.0 650.0,116.0 916.0,116.0" fill="none" stroke="#33414E" stroke-width="1.3" data-role="graphic"/>
+<polyline points="653.0,105.1 670.3,102.1 687.7,96.7 705.0,88.7 722.3,79.1 739.7,70.5 757.0,65.8 774.3,67.0 791.7,73.6 809.0,83.0 826.3,92.2 843.7,99.2 861.0,103.5 878.3,105.8 895.7,106.8 913.0,107.1" fill="none" stroke="#1E4D3B" stroke-width="2.1" data-role="graphic"/>
+<polyline points="653.0,105.7 670.3,104.3 687.7,102.0 705.0,98.7 722.3,94.6 739.7,89.8 757.0,85.2 774.3,81.6 791.7,79.6 809.0,79.9 826.3,82.2 843.7,86.1 861.0,90.8 878.3,95.5 895.7,99.5 913.0,102.5" fill="none" stroke="#A84638" stroke-width="1.6" stroke-dasharray="4,2" data-role="graphic"/>
+<rect x="32.0" y="228.0" width="204.0" height="138.0" rx="3.0" fill="#FFFFFF" stroke="#1E4D3B" stroke-width="1.4"/>
+<rect x="254.0" y="228.0" width="204.0" height="138.0" rx="3.0" fill="#D8EAE2" stroke="#1E4D3B" stroke-width="2.2"/>
+<rect x="522.0" y="228.0" width="194.0" height="138.0" rx="3.0" fill="#FFFFFF" stroke="#1E4D3B" stroke-width="1.4"/>
+<rect x="734.0" y="228.0" width="194.0" height="138.0" rx="3.0" fill="#E0EFE7" stroke="#3D7A5E" stroke-width="2.2"/>
+<rect x="16.0" y="422.0" width="444.0" height="82.0" rx="3.0" fill="#EBEFED" stroke="#586660" stroke-width="1.4"/>
+<rect x="492.0" y="422.0" width="452.0" height="82.0" rx="3.0" fill="#F3E1DD" stroke="#A84638" stroke-width="2.2"/>
+<path d="M 280.0,93.0 L 316.0,93.0" fill="none" stroke="#5C6B78" stroke-width="1.5" marker-end="url(#arrow_substep)"/>
+<path d="M 602.0,93.0 L 638.0,93.0" fill="none" stroke="#5C6B78" stroke-width="1.5" marker-end="url(#arrow_substep)"/>
+<path d="M 236.0,297.0 L 254.0,297.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
+<path d="M 716.0,297.0 L 734.0,297.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
+<path d="M 248.0,148.0 L 248.0,182.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
+<path d="M 724.0,148.0 L 724.0,182.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
+<path d="M 478.0,284.0 L 506.0,284.0" fill="none" stroke="#374754" stroke-width="1.9" marker-end="url(#arrow_normal)"/>
+<path d="M 238.0,386.0 L 238.0,422.0" fill="none" stroke="#374754" stroke-width="1.9" marker-end="url(#arrow_normal)"/>
+<path d="M 724.0,386.0 L 724.0,422.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
+<path d="M 460.0,463.0 L 492.0,463.0" fill="none" stroke="#943A2E" stroke-width="2.5" marker-end="url(#arrow_accent)"/>
+<text x="156.0" y="97.5" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.0" font-weight="700" fill="#141C24" data-role="node">Climate &amp; Remote</text>
+<text x="156.0" y="117.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Sensing Records</text>
+<text x="459.0" y="88.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Land-Use &amp; Carrying</text>
+<text x="459.0" y="108.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Capacity Calibration</text>
+<text x="783.0" y="130.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15.6" font-weight="700" fill="#1E4D3B">Seasonal / Shock Baseline</text>
+<text x="134.0" y="292.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Coupled ODE</text>
+<text x="134.0" y="312.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Species-Resource Flux</text>
+<text x="356.0" y="292.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Regime Shift &amp;</text>
+<text x="356.0" y="312.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Bifurcation Solver</text>
+<text x="619.0" y="292.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">EWM-AHP Index</text>
+<text x="619.0" y="312.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Multi-Criteria Weights</text>
+<text x="831.0" y="292.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Stability &amp; Spectral</text>
+<text x="831.0" y="312.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Resilience Audit</text>
+<text x="238.0" y="458.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Sensitivity Sweep</text>
+<text x="238.0" y="478.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Tipping-Point Bounds</text>
+<text x="718.0" y="448.2" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Site Transfer &amp; Policy Brief</text>
+<text x="718.0" y="468.6" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Conservation &amp; Pricing</text>
+<text x="718.0" y="488.9" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Phased Site Rollout</text>
+</svg>

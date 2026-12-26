@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="520" viewBox="0 0 960 520">
+<rect width="960" height="520" fill="#FFFFFF"/>
+<defs>
+<marker id="arrow_primary" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#141D26"/></marker>
+<marker id="arrow_accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#943A2E"/></marker>
+<marker id="arrow_normal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#374754"/></marker>
+<marker id="arrow_substep" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#5C6B78"/></marker>
+<marker id="arrow_feedback" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#74828E"/></marker>
+</defs>
+<g id="zone_1" data-kind="zone">
+<rect x="16.0" y="16.0" width="424.0" height="214.0" rx="4" fill="#F4F7FA" stroke="#6C7A86" stroke-width="1.3"/>
+<text x="228.0" y="40.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.8" font-weight="700" fill="#1F3A52" data-role="zone">Stage I: Network Calibration</text>
+</g>
+<g id="zone_4" data-kind="zone">
+<rect x="520.0" y="16.0" width="424.0" height="214.0" rx="4" fill="#F4FAFB" stroke="#6C7A86" stroke-width="1.3" stroke-dasharray="6,4"/>
+<text x="732.0" y="40.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.8" font-weight="700" fill="#1F3A52" data-role="zone">Stage II: Disruption Stress</text>
+</g>
+<g id="zone_7" data-kind="zone">
+<rect x="520.0" y="290.0" width="424.0" height="214.0" rx="4" fill="#F4F7FA" stroke="#6C7A86" stroke-width="1.3" stroke-dasharray="6,4"/>
+<text x="732.0" y="314.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.8" font-weight="700" fill="#1F3A52" data-role="zone">Stage III: Dynamic Re-Routing</text>
+</g>
+<g id="zone_10" data-kind="zone">
+<rect x="16.0" y="290.0" width="424.0" height="214.0" rx="4" fill="#F4FAFB" stroke="#6C7A86" stroke-width="1.3"/>
+<text x="228.0" y="314.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.8" font-weight="700" fill="#1F3A52" data-role="zone">Stage IV: Operational Brief</text>
+</g>
+<rect x="34.0" y="76.0" width="180.0" height="130.0" rx="3.0" fill="#FFFFFF" stroke="#1F3A52" stroke-width="1.4"/>
+<rect x="242.0" y="76.0" width="180.0" height="130.0" rx="3.0" fill="#FFFFFF" stroke="#1F3A52" stroke-width="1.4"/>
+<rect x="538.0" y="76.0" width="180.0" height="130.0" rx="3.0" fill="#FFFFFF" stroke="#1F3A52" stroke-width="1.4"/>
+<rect x="746.0" y="76.0" width="180.0" height="130.0" rx="3.0" fill="#FFFFFF" stroke="#1F3A52" stroke-width="1.4"/>
+<rect x="746.0" y="350.0" width="180.0" height="130.0" rx="3.0" fill="#DAE4EE" stroke="#1F3A52" stroke-width="2.2"/>
+<rect x="538.0" y="350.0" width="180.0" height="130.0" rx="3.0" fill="#FFFFFF" stroke="#1F3A52" stroke-width="1.4"/>
+<rect x="242.0" y="350.0" width="180.0" height="130.0" rx="3.0" fill="#FFFFFF" stroke="#1F3A52" stroke-width="1.4"/>
+<rect x="34.0" y="350.0" width="180.0" height="130.0" rx="3.0" fill="#F4E5D6" stroke="#A36024" stroke-width="2.2"/>
+<path d="M 214.0,141.0 L 242.0,141.0" fill="none" stroke="#5C6B78" stroke-width="1.5" marker-end="url(#arrow_substep)"/>
+<path d="M 718.0,141.0 L 746.0,141.0" fill="none" stroke="#5C6B78" stroke-width="1.5" marker-end="url(#arrow_substep)"/>
+<path d="M 746.0,415.0 L 718.0,415.0" fill="none" stroke="#5C6B78" stroke-width="1.5" marker-end="url(#arrow_substep)"/>
+<path d="M 242.0,415.0 L 214.0,415.0" fill="none" stroke="#5C6B78" stroke-width="1.5" marker-end="url(#arrow_substep)"/>
+<path d="M 440.0,123.0 L 520.0,123.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
+<path d="M 732.0,230.0 L 732.0,290.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
+<path d="M 520.0,397.0 L 440.0,397.0" fill="none" stroke="#943A2E" stroke-width="2.5" marker-end="url(#arrow_accent)"/>
+<text x="124.0" y="136.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Graph Topology</text>
+<text x="124.0" y="156.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Weighted Nodes &amp; Edges</text>
+<text x="332.0" y="136.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Baseline Flow</text>
+<text x="332.0" y="156.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Centrality &amp; Bottlenecks</text>
+<text x="628.0" y="136.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Node / Link Removal</text>
+<text x="628.0" y="156.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Cascading Delay Waves</text>
+<text x="836.0" y="136.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Resilience Loss</text>
+<text x="836.0" y="156.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Critical Path Breakdown</text>
+<text x="836.0" y="410.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">MILP Dispatch</text>
+<text x="836.0" y="430.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Flow &amp; Capacity Balance</text>
+<text x="628.0" y="410.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Multi-Objective</text>
+<text x="628.0" y="430.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Latency vs. Equity</text>
+<text x="332.0" y="410.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Sensitivity Envelope</text>
+<text x="332.0" y="430.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Threshold Stress Bands</text>
+<text x="124.0" y="410.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Action Roadmap</text>
+<text x="124.0" y="430.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.6" font-weight="400" fill="#141C24" data-role="node">Phased Dispatch Plan</text>
+<text x="480.0" y="111.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15.5" font-weight="700" fill="#141D26" stroke="#FFFFFF" stroke-width="3.6" paint-order="stroke" data-role="arrow-label">Stress</text>
+<text x="780.0" y="264.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15.5" font-weight="700" fill="#141D26" stroke="#FFFFFF" stroke-width="3.6" paint-order="stroke" data-role="arrow-label">Reroute</text>
+<text x="480.0" y="385.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15.5" font-weight="700" fill="#943A2E" stroke="#FFFFFF" stroke-width="3.6" paint-order="stroke" data-role="arrow-label">Brief</text>
+</svg>
