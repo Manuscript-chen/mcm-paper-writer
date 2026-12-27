@@ -219,29 +219,32 @@ def _isotonic_separate_1d(
 # Strictly Non-Neon Matte Thermal Colormap (Monotonic Grayscale Luminance)
 # ---------------------------------------------------------------------------
 def _register_scene3d_colormaps() -> None:
-    """Register matte thermal and aerodynamic flow colormaps with zero HSV neon."""
+    """Register high-contrast non-neon matte thermal and CFD velocity colormaps."""
     specs = {
         "mcm_thermal_matte": [
-            "#25364A",  # Cool slate navy (low T)
-            "#4A5D73",  # Steel slate
-            "#8A5448",  # Muted brick rust
-            "#BA764B",  # Warm terracotta
-            "#D6A468",  # Muted ochre gold
-            "#F2DEC0",  # Luminous warm ivory core (high T)
+            "#182C42",  # Deep refractory cool navy (low T)
+            "#2A506D",  # Steel cobalt
+            "#6E4842",  # Warm muted umber-terracotta transition
+            "#A1513A",  # Rich burnt terracotta
+            "#C88D4B",  # Warm mineral amber
+            "#E8C788",  # Luminous warm hearth gold-ivory (high T)
         ],
         "mcm_aero_speed": [
-            "#AEC5D6",  # Slow stagnation cool steel
-            "#7FA4BE",  # Freestream steel blue
-            "#4A829D",  # Accelerated teal-blue
-            "#255E74",  # Suction crest deep teal
-            "#163A52",  # Peak speed deep navy
+            "#214A73",  # Slow/stagnation rich deep slate-navy (high contrast on white)
+            "#246B82",  # Freestream deep ocean blue-teal
+            "#2E8992",  # Accelerated leading-edge marine teal
+            "#5C9884",  # Transitional mineral sea-sage
+            "#C4924B",  # High-speed warm amber-ochre
+            "#A5533E",  # Suction crest burnt terracotta
+            "#843026",  # Peak camber speed deep vermilion-rust
         ],
         "mcm_convect_div": [
-            "#18546B",  # Descending cooler recirculation (deep teal)
-            "#3B768B",  # Mid-cool transition
-            "#8A6B5D",  # Neutral transition
-            "#9A3C2C",  # Ascending hot core (deep rust)
-            "#6B1F18",  # Peak thermal plume core
+            "#266882",  # Cool descending wall boundary layer (deep ocean cobalt)
+            "#3596A8",  # Cool wall & burner inlet flow (crisp matte ocean-cyan)
+            "#B98D4D",  # Intermediate thermal mixing & turnaround (warm ochre)
+            "#A14B3A",  # Hot combustion shell (rich burnt vermilion-rust)
+            "#CA8F4E",  # Hot rising buoyant plume (glowing ember-amber)
+            "#ECC880",  # Hottest central core (luminous warm gold-amber)
         ],
     }
     for name, colors in specs.items():
@@ -1146,6 +1149,7 @@ class Scene3DBuilder:
         vmin: Optional[float] = None,
         vmax: Optional[float] = None,
         halo: bool = False,
+        alpha_taper: Union[bool, Tuple[float, float]] = False,
         zorder: int = 8,
     ) -> None:
         """Draw a smooth 3D motion streamline with optional scalar coloring and solid 3D cone tips."""
@@ -1160,6 +1164,29 @@ class Scene3DBuilder:
         stride = max(1, len(pts) // 24)
         self._stream_pts_3d.append(pts[::stride])
 
+        deltas = np.diff(pts, axis=0)
+        seg_lens = np.linalg.norm(deltas, axis=1)
+        cum = np.concatenate([[0.0], np.cumsum(seg_lens)])
+        total_len = float(cum[-1])
+
+        # Compute optional silky upstream/downstream alpha taper (eliminates harsh truncated ends)
+        n_segs = len(pts) - 1
+        seg_alpha = np.full(n_segs, float(alpha), dtype=float)
+        if alpha_taper and total_len > 1e-6:
+            if isinstance(alpha_taper, tuple) and len(alpha_taper) == 2:
+                f_in, f_out = float(alpha_taper[0]), float(alpha_taper[1])
+            else:
+                f_in, f_out = 0.16, 0.20
+            u_mid = 0.5 * (cum[:-1] + cum[1:]) / total_len
+            env = np.ones(n_segs, dtype=float)
+            if f_in > 1e-4:
+                m_in = u_mid < f_in
+                env[m_in] *= 0.5 * (1.0 - np.cos(math.pi * (u_mid[m_in] / f_in)))
+            if f_out > 1e-4:
+                m_out = u_mid > (1.0 - f_out)
+                env[m_out] *= 0.5 * (1.0 - np.cos(math.pi * ((1.0 - u_mid[m_out]) / f_out)))
+            seg_alpha = float(alpha) * np.clip(env, 0.03, 1.0)
+
         if halo:
             self.ax.plot(
                 xa, ya, za, color="#FFFFFF", lw=lw + 1.5, alpha=0.76,
@@ -1168,6 +1195,7 @@ class Scene3DBuilder:
 
         cm_obj = plt.get_cmap(cmap)
         norm = None
+        segs = np.stack([pts[:-1], pts[1:]], axis=1)
         if values is not None:
             va = np.asarray(values, dtype=float)
             lo = float(np.nanmin(va)) if vmin is None else float(vmin)
@@ -1175,21 +1203,24 @@ class Scene3DBuilder:
             if hi <= lo:
                 hi = lo + 1.0
             norm = Normalize(vmin=lo, vmax=hi)
-            segs = np.stack([pts[:-1], pts[1:]], axis=1)
             mid_v = 0.5 * (va[:-1] + va[1:])
             seg_cols = cm_obj(norm(mid_v))
-            seg_cols[:, 3] = alpha
-            lc = Line3DCollection(segs, colors=seg_cols, linewidths=lw, zorder=zorder)
+            seg_cols[:, 3] = seg_alpha
+            lc = Line3DCollection(segs, colors=seg_cols, linewidths=lw, capstyle="round", zorder=zorder)
             self.ax.add_collection3d(lc)
         else:
             va = None
-            self.ax.plot(xa, ya, za, color=color, lw=lw, alpha=alpha, zorder=zorder)
+            if alpha_taper:
+                r_c, g_c, b_c = to_rgb(color)
+                seg_cols = np.column_stack([
+                    np.full(n_segs, r_c), np.full(n_segs, g_c), np.full(n_segs, b_c), seg_alpha
+                ])
+                lc = Line3DCollection(segs, colors=seg_cols, linewidths=lw, capstyle="round", zorder=zorder)
+                self.ax.add_collection3d(lc)
+            else:
+                self.ax.plot(xa, ya, za, color=color, lw=lw, alpha=alpha, zorder=zorder)
 
         # Defer 3D cone placement until finalize() when 3D->2D projection is exact for de-overlapping
-        deltas = np.diff(pts, axis=0)
-        seg_lens = np.linalg.norm(deltas, axis=1)
-        cum = np.concatenate([[0.0], np.cumsum(seg_lens)])
-        total_len = float(cum[-1])
         if total_len < 1e-6 or not arrow_fracs:
             return
 
@@ -1244,6 +1275,300 @@ class Scene3DBuilder:
             color=color, lw=lw, alpha=alpha,
             arrow_fracs=arrow_fracs, arrow_len=arrow_len, zorder=zorder,
         )
+
+    # -----------------------------------------------------------------------
+    # Primitive 7b: Multi-Strand 3D CFD Fluid Streamline + Stream-Ribbon Bundle
+    # -----------------------------------------------------------------------
+    def add_fluid_stream_bundle(
+        self,
+        curves: Sequence[Tuple[Sequence[float], Sequence[float], Sequence[float]]],
+        values_list: Optional[Sequence[Sequence[float]]] = None,
+        cmap: str = "mcm_aero_speed",
+        lw_hero: float = 2.2,
+        lw_companion: float = 1.15,
+        alpha_hero: float = 0.95,
+        alpha_companion: float = 0.72,
+        hero_indices: Sequence[int] = (),
+        arrow_fracs: Union[Sequence[float], Dict[int, Sequence[float]]] = (0.55,),
+        arrow_len: float = 0.34,
+        ribbon_pairs: Sequence[Tuple[int, int]] = (),
+        ribbon_alpha: float = 0.18,
+        vmin: Optional[float] = None,
+        vmax: Optional[float] = None,
+        halo_hero: bool = False,
+        alpha_taper: Union[bool, Tuple[float, float]] = True,
+        zorder: int = 8,
+    ) -> None:
+        """Render a dense, silky 3D CFD fluid sheet separating strand density from cone density.
+
+        Companion filaments carry continuous velocity/temperature coloring with ZERO arrowheads
+        so the field feels genuinely fluid, while sparse `hero_indices` carry bolder weight and
+        de-overlapped 3D cone arrowheads. Optional `ribbon_pairs` bridge adjacent streamlines
+        with end-tapered translucent 3D stream-ribbons for true volumetric fluid-sheet depth.
+        """
+        n_curves = len(curves)
+        if n_curves == 0:
+            return
+
+        pts_list: List[np.ndarray] = []
+        vals_arr: List[Optional[np.ndarray]] = []
+        all_v: List[float] = []
+
+        for i, curve in enumerate(curves):
+            xa = np.asarray(curve[0], dtype=float)
+            ya = np.asarray(curve[1], dtype=float)
+            za = np.asarray(curve[2], dtype=float)
+            pts_list.append(np.column_stack([xa, ya, za]))
+            if values_list is not None and i < len(values_list) and values_list[i] is not None:
+                va = np.asarray(values_list[i], dtype=float)
+                vals_arr.append(va)
+                all_v.extend([float(np.nanmin(va)), float(np.nanmax(va))])
+            else:
+                vals_arr.append(None)
+
+        if values_list is not None and all_v:
+            lo = float(min(all_v)) if vmin is None else float(vmin)
+            hi = float(max(all_v)) if vmax is None else float(vmax)
+        else:
+            lo = 0.0 if vmin is None else float(vmin)
+            hi = 1.0 if vmax is None else float(vmax)
+        if hi <= lo:
+            hi = lo + 1.0
+
+        cm_obj = plt.get_cmap(cmap)
+        norm = Normalize(vmin=lo, vmax=hi)
+
+        # 1. Optional end-tapered translucent 3D stream-ribbons bridging adjacent streamlines
+        if ribbon_pairs and ribbon_alpha > 0.0:
+            rib_quads: List[np.ndarray] = []
+            rib_fcs: List[Tuple[float, float, float, float]] = []
+            for ia, ib in ribbon_pairs:
+                if not (0 <= ia < n_curves and 0 <= ib < n_curves):
+                    continue
+                pa = pts_list[ia]
+                pb = pts_list[ib]
+                if len(pa) < 2 or len(pb) < 2:
+                    continue
+                n_rib = min(58, max(24, min(len(pa), len(pb))))
+                ua = np.linspace(0.0, 1.0, len(pa))
+                ub = np.linspace(0.0, 1.0, len(pb))
+                ur = np.linspace(0.0, 1.0, n_rib)
+                pa_r = np.column_stack([np.interp(ur, ua, pa[:, d]) for d in range(3)])
+                pb_r = np.column_stack([np.interp(ur, ub, pb[:, d]) for d in range(3)])
+                va_raw = vals_arr[ia]
+                vb_raw = vals_arr[ib]
+                va_r = np.interp(ur, ua, va_raw) if va_raw is not None else np.full(n_rib, 0.5 * (lo + hi))
+                vb_r = np.interp(ur, ub, vb_raw) if vb_raw is not None else np.full(n_rib, 0.5 * (lo + hi))
+
+                for k in range(n_rib - 1):
+                    u_mid = 0.5 * (ur[k] + ur[k + 1])
+                    # Softly materialize upstream and dissolve downstream (zero blunt ribbon ends)
+                    fade = float(math.sin(math.pi * u_mid) ** 0.55)
+                    q_alpha = float(ribbon_alpha) * fade
+                    if q_alpha < 0.012:
+                        continue
+                    v_mid = 0.25 * float(va_r[k] + va_r[k + 1] + vb_r[k] + vb_r[k + 1])
+                    rgb = cm_obj(norm(v_mid))[:3]
+                    quad = np.array([pa_r[k], pa_r[k + 1], pb_r[k + 1], pb_r[k]], dtype=float)
+                    rib_quads.append(quad)
+                    rib_fcs.append((float(rgb[0]), float(rgb[1]), float(rgb[2]), q_alpha))
+
+            if rib_quads:
+                rib_coll = Poly3DCollection(
+                    rib_quads,
+                    facecolors=rib_fcs,
+                    edgecolors="none",
+                    antialiaseds=True,
+                    zorder=max(4.5, float(zorder) - 0.7),
+                )
+                self.ax.add_collection3d(rib_coll)
+
+        # 2. Render companion fluid filaments first, then hero directional strands on top
+        hero_set = set(int(h) for h in hero_indices)
+        order = [i for i in range(n_curves) if i not in hero_set] + [i for i in range(n_curves) if i in hero_set]
+        for i in order:
+            pts = pts_list[i]
+            if len(pts) < 2:
+                continue
+            va = vals_arr[i]
+            is_hero = i in hero_set
+            if is_hero:
+                if isinstance(arrow_fracs, dict):
+                    a_fracs = tuple(arrow_fracs.get(i, ()))
+                else:
+                    a_fracs = tuple(arrow_fracs)
+                lw_i = float(lw_hero)
+                alp_i = float(alpha_hero)
+                zo_i = int(zorder)
+            else:
+                a_fracs = ()
+                lw_i = float(lw_companion)
+                alp_i = float(alpha_companion)
+                zo_i = int(zorder)
+
+            self.add_motion_streamline(
+                pts[:, 0], pts[:, 1], pts[:, 2],
+                values=va,
+                cmap=cmap,
+                lw=lw_i,
+                alpha=alp_i,
+                arrow_fracs=a_fracs,
+                arrow_len=arrow_len,
+                vmin=lo,
+                vmax=hi,
+                halo=(halo_hero and is_hero),
+                alpha_taper=alpha_taper,
+                zorder=zo_i,
+            )
+
+    # -----------------------------------------------------------------------
+    # Primitive 7c: Multi-Strand Braided 3D Helical Vortex Tube
+    # -----------------------------------------------------------------------
+    def add_vortex_bundle(
+        self,
+        x_start: float,
+        x_end: float,
+        y0: float,
+        z0: float,
+        r_start: float = 0.06,
+        r_end: float = 0.52,
+        turns: float = 3.2,
+        direction: int = 1,
+        n_strands: int = 4,
+        cmap: str = "mcm_aero_speed",
+        lw_core: float = 1.9,
+        lw_strand: float = 1.1,
+        alpha: float = 0.84,
+        arrow_fracs: Sequence[float] = (0.42, 0.78),
+        arrow_len: float = 0.28,
+        vmin: float = 0.86,
+        vmax: float = 1.42,
+        zorder: int = 8,
+    ) -> Tuple[float, float, float]:
+        """Render a braided multi-strand 3D helical vortex roll-up tube with sparse cones.
+
+        Combines an inner vortex core filament, `n_strands` phase-shifted braided outer strands
+        with radial stratification, a subtle translucent helical ribbon, and de-overlapped cones
+        only on the outer hero strand. Returns an outer trailing crest point for clean callouts.
+        """
+        n_str = max(2, int(n_strands))
+        t = np.linspace(0.0, 1.0, 170)
+        xs = x_start + t * (x_end - x_start)
+        rad_env = r_start + (r_end - r_start) * np.power(t, 0.82)
+        y_drift = -np.sign(y0) * 0.10 * np.power(t, 0.90) if abs(y0) > 1e-3 else np.zeros_like(t)
+        z_drift = 0.16 * np.power(t, 0.92)
+
+        curves: List[Tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+        vals_list: List[np.ndarray] = []
+
+        # Braided outer vortex strands (strand 0 = hero strand carrying directional cone(s))
+        hero_pts: Optional[np.ndarray] = None
+        for k in range(n_str):
+            ph = 0.30 + (2.0 * math.pi * k) / float(n_str)
+            r_scale = 0.76 + 0.38 * (k / float(max(n_str - 1, 1)))
+            trn_k = float(turns) * (0.97 + 0.06 * (k % 2))
+            ang = ph + float(direction) * 2.0 * math.pi * trn_k * t
+            rad_k = rad_env * r_scale
+            ys = y0 + y_drift + rad_k * np.cos(ang)
+            zs = z0 + z_drift + rad_k * np.sin(ang)
+            # High swirl speed near tight wingtip core tapering smoothly into wake
+            swirl_v = (
+                (1.30 - 0.03 * (k % 2))
+                - 0.34 * np.power(t, 0.78)
+                + 0.045 * np.sin(ang)
+            )
+            curves.append((xs, ys, zs))
+            vals_list.append(swirl_v)
+            if k == 0:
+                hero_pts = np.column_stack([xs, ys, zs])
+
+        # Subtle tight inner vortex core filament for genuine fluid roll-up density
+        ang_c = 0.15 + float(direction) * 2.0 * math.pi * (1.12 * float(turns)) * t
+        rad_c = 0.28 * rad_env
+        ys_c = y0 + y_drift + rad_c * np.cos(ang_c)
+        zs_c = z0 + z_drift + rad_c * np.sin(ang_c)
+        vals_c = 1.35 - 0.36 * np.power(t, 0.76)
+        curves.append((xs, ys_c, zs_c))
+        vals_list.append(vals_c)
+
+        self.add_fluid_stream_bundle(
+            curves=curves,
+            values_list=vals_list,
+            cmap=cmap,
+            lw_hero=lw_core,
+            lw_companion=lw_strand,
+            alpha_hero=min(1.0, alpha + 0.08),
+            alpha_companion=alpha * 0.84,
+            hero_indices=(0,),
+            arrow_fracs={0: tuple(arrow_fracs)},
+            arrow_len=arrow_len,
+            ribbon_pairs=((0, 1),) if n_str >= 2 else (),
+            ribbon_alpha=0.11,
+            vmin=vmin,
+            vmax=vmax,
+            halo_hero=False,
+            alpha_taper=(0.04, 0.26),
+            zorder=zorder,
+        )
+
+        # Return an unobstructed outer crest anchor on the trailing segment of the hero strand
+        assert hero_pts is not None
+        i_anc = int(0.84 * (len(hero_pts) - 1))
+        return (float(hero_pts[i_anc, 0]), float(hero_pts[i_anc, 1]), float(hero_pts[i_anc, 2]))
+
+    # -----------------------------------------------------------------------
+    # Primitive 7d: Nested Concentric 3D Convective Circulation Eddy Bundle
+    # -----------------------------------------------------------------------
+    def add_convective_eddy_bundle(
+        self,
+        loops: Sequence[Tuple[Sequence[float], Sequence[float], Sequence[float]]],
+        temps_list: Sequence[Sequence[float]],
+        cmap: str = "mcm_convect_div",
+        lw_hero: float = 2.1,
+        lw_nested: float = 1.25,
+        alpha_hero: float = 0.96,
+        alpha_nested: float = 0.82,
+        hero_indices: Sequence[int] = (0,),
+        arrow_specs: Sequence[Tuple[int, float]] = (),
+        arrow_len: float = 0.27,
+        vmin: float = 700.0,
+        vmax: float = 1700.0,
+        halo_hero: bool = False,
+        zorder: int = 9,
+    ) -> None:
+        """Render nested concentric 3D convective eddy loops with continuous thermal gradients.
+
+        Every loop shifts smoothly from hot buoyant rise -> cooling dome turnaround -> cool
+        descending wall boundary layer -> re-heating hearth return. Sparse directional 3D cones
+        are placed strictly at `arrow_specs` (`(loop_idx, frac)`) via the anti-overlap solver.
+        """
+        n_loops = len(loops)
+        if n_loops == 0:
+            return
+        hero_set = set(int(h) for h in hero_indices)
+        arrow_map: Dict[int, List[float]] = {}
+        for l_idx, frac in arrow_specs:
+            arrow_map.setdefault(int(l_idx), []).append(float(frac))
+
+        # Draw nested companion rings first, then hero rings cleanly on top
+        order = [i for i in range(n_loops) if i not in hero_set] + [i for i in range(n_loops) if i in hero_set]
+        for i in order:
+            xs, ys, zs = loops[i]
+            temps = temps_list[i]
+            is_hero = i in hero_set
+            self.add_motion_streamline(
+                xs, ys, zs,
+                values=temps,
+                cmap=cmap,
+                lw=(lw_hero if is_hero else lw_nested),
+                alpha=(alpha_hero if is_hero else alpha_nested),
+                arrow_fracs=tuple(arrow_map.get(i, ())),
+                arrow_len=arrow_len,
+                vmin=vmin,
+                vmax=vmax,
+                halo=(halo_hero and is_hero),
+                zorder=zorder,
+            )
 
     # -----------------------------------------------------------------------
     # Primitive 8: Bold 3D Physical Force / Flux Vector
@@ -2108,73 +2433,120 @@ def build_3d_aircraft_aerodynamics_scene(
         color="#4B6884", n_chord=18,
     )
 
-    # 6. Clean, Generously Spaced 3D Airflow Streamlines (3 near wing + 2 far wing, staggered cones)
+    # 6. Lush High-Contrast 3D CFD Aerodynamic Streamline Sheet + Continuous Translucent Ribbons
     def _wing_le_chord_z(y_abs: float) -> Tuple[float, float, float]:
         xle = float(np.interp(y_abs, span_w, xle_w))
         ch = float(np.interp(y_abs, span_w, chord_w))
         zw = float(np.interp(y_abs, span_w, z_w))
         return xle, ch, zw
 
-    stream_specs = [
-        # (span_y, arrow_frac, upstream_pad, downstream_pad)
-        (-1.75, 0.76, 1.45, 1.95),
-        (-3.05, 0.18, 1.75, 1.85),
-        (-4.25, 0.74, 1.45, 1.85),
-        (2.35,  0.22, 1.75, 1.35),
-        (3.95,  0.74, 1.75, 1.55),
-    ]
-    v_min, v_max = 0.86, 1.40
-    far_outer_anchor = (0.0, 3.95, 0.80)
-    for sy, a_frac, up_pad, dn_pad in stream_specs:
+    v_min, v_max = 0.86, 1.42
+    wing_curves: List[Tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+    wing_vals: List[np.ndarray] = []
+
+    # 6a. Near (-Y) port wing silky continuous sheet: 15 densely spaced stations (indices 0..14)
+    near_ys = np.linspace(-0.82, -4.96, 15)
+    for k_s, sy_val in enumerate(near_ys):
+        sy = float(sy_val)
         xle, ch, zw = _wing_le_chord_z(abs(sy))
-        xs = np.linspace(xle - up_pad, xle + ch + dn_pad, 110)
-        s_rel = (xs - xle) / max(ch, 0.3)
-        arch = (0.36 + 0.14 * ch) * np.exp(-((s_rel - 0.32) / 0.56) ** 2)
-        downwash = -0.20 * (1.0 / (1.0 + np.exp(-2.2 * (s_rel - 1.05))))
-        zs = zw + 0.16 + arch + downwash
-        inboard = -np.sign(sy) * 0.12 * np.exp(-((s_rel - 0.55) / 0.95) ** 2)
-        ys = sy + inboard
+        # Gently staggered entry/exit envelopes eliminate artificial ruler-edge "comb" ends
+        up_pad = 2.05 + 0.34 * math.sin(1.25 * k_s) + 0.12 * (1.0 - abs(sy) / 5.2)
+        dn_pad = 2.20 + 0.38 * math.cos(1.10 * k_s) + 0.25 * (abs(sy) / 5.2)
+        xs = np.linspace(xle - up_pad, xle + ch + dn_pad, 140)
+        s_rel = (xs - xle) / max(ch, 0.30)
+        # Authentic NACA cambered airfoil flow: smooth upwash -> suction crest -> coherent downwash
+        upwash = 0.09 * np.exp(-((s_rel + 0.52) / 0.50) ** 2)
+        arch = (0.28 + 0.14 * ch) * np.exp(-((s_rel - 0.30) / 0.55) ** 2)
+        downwash = -0.26 * (1.0 / (1.0 + np.exp(-2.0 * (s_rel - 1.02))))
+        zs = zw + 0.11 + upwash + arch + downwash
+        # Realistic swept-wing crossflow: gentle inboard draw over camber, smooth tipward curl near tip
+        tip_frac = max(0.0, (abs(sy) - 3.55) / 1.60)
+        inboard = -np.sign(sy) * (0.15 - 0.11 * tip_frac) * np.exp(-((s_rel - 0.45) / 0.88) ** 2)
+        tip_curl = np.sign(sy) * 0.16 * tip_frac * (1.0 / (1.0 + np.exp(-2.3 * (s_rel - 0.92))))
+        ys = sy + inboard + tip_curl
+        span_boost = 0.055 * math.sin(math.pi * min(1.0, (abs(sy) - 0.6) / 4.5))
         spd = (
-            0.94
-            + 0.42 * np.exp(-((s_rel - 0.30) / 0.48) ** 2)
-            - 0.08 * np.exp(-((s_rel + 0.35) / 0.32) ** 2)
+            0.93
+            + (0.43 + span_boost) * np.exp(-((s_rel - 0.28) / 0.46) ** 2)
+            - 0.07 * np.exp(-((s_rel + 0.34) / 0.30) ** 2)
         )
-        scene.add_motion_streamline(
-            xs, ys, zs, values=spd, cmap="mcm_aero_speed",
-            lw=1.95, alpha=0.92, arrow_fracs=(a_frac,), arrow_len=0.28,
-            vmin=v_min, vmax=v_max, zorder=8,
+        wing_curves.append((xs, ys, zs))
+        wing_vals.append(spd)
+
+    # 6b. Far (+Y) starboard wing silky continuous sheet: 11 densely spaced stations (indices 15..25)
+    far_ys = np.linspace(1.48, 4.94, 11)
+    far_outer_anchor = (0.0, 4.02, 0.82)
+    for k_f, sy_val in enumerate(far_ys):
+        sy = float(sy_val)
+        xle, ch, zw = _wing_le_chord_z(abs(sy))
+        up_pad = 2.00 + 0.32 * math.sin(1.30 * k_f + 0.6)
+        # Keep innermost far-wing wake tidy so Lift L shaft stays 100% unobstructed in open sky
+        base_dn = 1.25 if k_f == 0 else (1.55 if k_f == 1 else 2.05)
+        dn_pad = base_dn + 0.30 * math.cos(1.15 * k_f)
+        xs = np.linspace(xle - up_pad, xle + ch + dn_pad, 140)
+        s_rel = (xs - xle) / max(ch, 0.30)
+        upwash = 0.09 * np.exp(-((s_rel + 0.52) / 0.50) ** 2)
+        arch = (0.28 + 0.14 * ch) * np.exp(-((s_rel - 0.30) / 0.55) ** 2)
+        downwash = -0.24 * (1.0 / (1.0 + np.exp(-2.0 * (s_rel - 1.02))))
+        zs = zw + 0.11 + upwash + arch + downwash
+        tip_frac = max(0.0, (abs(sy) - 3.55) / 1.60)
+        inboard = -np.sign(sy) * (0.15 - 0.11 * tip_frac) * np.exp(-((s_rel - 0.45) / 0.88) ** 2)
+        tip_curl = np.sign(sy) * 0.16 * tip_frac * (1.0 / (1.0 + np.exp(-2.3 * (s_rel - 0.92))))
+        ys = sy + inboard + tip_curl
+        span_boost = 0.055 * math.sin(math.pi * min(1.0, (abs(sy) - 0.6) / 4.5))
+        spd = (
+            0.93
+            + (0.43 + span_boost) * np.exp(-((s_rel - 0.28) / 0.46) ** 2)
+            - 0.07 * np.exp(-((s_rel + 0.34) / 0.30) ** 2)
         )
-        if sy > 3.5:
-            # Capture exact parametric point on outer far-wing streamline upper suction crest
-            i_anc = 46
+        wing_curves.append((xs, ys, zs))
+        wing_vals.append(spd)
+        if k_f == 8:  # y ~ +4.25 outer far-wing suction crest
+            i_anc = 60
             far_outer_anchor = (float(xs[i_anc]), float(ys[i_anc]), float(zs[i_anc]))
 
-    # 7. Twin Sleek Counter-Rotating 3D Helical Wingtip Vortices (1 clean rotation cone each)
-    # Near (-Y) vortex extends gracefully aft; far (+Y) vortex clears Lift L with generous sky margin
-    vortex_params = [
-        (-1.0, -1, 2.04, 5.10, 0.06, 0.36, 2.05, 0.35, 0.52),
-        (1.0,   1, 2.04, 4.35, 0.06, 0.32, 1.80, 0.25, 0.64),
-    ]
-    near_vortex_anchor = (4.25, -5.14, 0.68)
-    for sy, rot_dir, x0_v, x1_v, r0_v, r1_v, trn_v, ph_v, af_v in vortex_params:
-        y_tip = sy * 5.14
-        z_tip = 0.42
-        scene.add_helical_vortex(
-            x_start=x0_v, x_end=x1_v, y0=y_tip, z0=z_tip,
-            r_start=r0_v, r_end=r1_v, turns=trn_v, direction=rot_dir,
-            color="#245672", lw=1.90, alpha=0.90, phase_offset=ph_v,
-            arrow_fracs=(af_v,), arrow_len=0.27, zorder=8,
-        )
-        if sy < 0:
-            # Exact point on smooth outer trailing crest of near wingtip vortex spiral (clear of cone)
-            t_v = 0.92
-            rad_v = r0_v + (r1_v - r0_v) * (t_v ** 0.85)
-            ang_v = ph_v + float(rot_dir) * 2.0 * math.pi * trn_v * t_v
-            near_vortex_anchor = (
-                x0_v + t_v * (x1_v - x0_v),
-                y_tip + rad_v * math.cos(ang_v),
-                z_tip + 0.14 * t_v + rad_v * math.sin(ang_v),
-            )
+    # Continuous translucent aerodynamic ribbon veil across BOTH full wingspans
+    near_ribbons = [(i, i + 1) for i in range(0, 14)]
+    far_ribbons = [(i, i + 1) for i in range(15, 25)]
+
+    # Render all 26 silky alpha-tapered aerodynamic strands with sparse staggered hero cones
+    scene.add_fluid_stream_bundle(
+        curves=wing_curves,
+        values_list=wing_vals,
+        cmap="mcm_aero_speed",
+        lw_hero=2.20,
+        lw_companion=1.18,
+        alpha_hero=0.96,
+        alpha_companion=0.78,
+        hero_indices=(3, 8, 12, 18, 22),
+        arrow_fracs={3: (0.76,), 8: (0.24,), 12: (0.74,), 18: (0.24,), 22: (0.72,)},
+        arrow_len=0.30,
+        ribbon_pairs=near_ribbons + far_ribbons,
+        ribbon_alpha=0.14,
+        vmin=v_min,
+        vmax=v_max,
+        halo_hero=False,
+        alpha_taper=(0.20, 0.24),
+        zorder=8,
+    )
+
+    # 7. Twin Braided 4-Strand 3D Helical Wingtip Vortex Bundles (1 crisp cone per vortex)
+    near_vortex_anchor = scene.add_vortex_bundle(
+        x_start=2.02, x_end=5.45, y0=-5.14, z0=0.42,
+        r_start=0.055, r_end=0.46, turns=3.45, direction=-1,
+        n_strands=4, cmap="mcm_aero_speed",
+        lw_core=1.95, lw_strand=1.14, alpha=0.88,
+        arrow_fracs=(0.54,), arrow_len=0.29,
+        vmin=v_min, vmax=v_max, zorder=8,
+    )
+    scene.add_vortex_bundle(
+        x_start=2.02, x_end=4.75, y0=5.14, z0=0.42,
+        r_start=0.055, r_end=0.39, turns=3.15, direction=1,
+        n_strands=4, cmap="mcm_aero_speed",
+        lw_core=1.85, lw_strand=1.10, alpha=0.86,
+        arrow_fracs=(0.58,), arrow_len=0.28,
+        vmin=v_min, vmax=v_max, zorder=8,
+    )
 
     # 8. Four Clean 3D Aerodynamic Force Vectors Radiating with Generous Clearance
     scene.ax.scatter([0.0], [0.0], [0.58], s=42, color="#1D3557", edgecolors="#FFFFFF", linewidths=0.9, zorder=11)
@@ -2364,84 +2736,209 @@ def build_3d_furnace_cutaway_motion_scene(
         scene.add_3d_field_slice(
             X_sl, Y_sl, ZF_g, T_slice,
             cmap="mcm_thermal_matte", vmin=650.0, vmax=1720.0,
-            alpha=0.88, add_contours=True, contour_levels=5, contour_color="#26323E",
+            alpha=0.82, add_contours=True, contour_levels=5, contour_color="#1D2733",
         )
 
-    # 4. Uncluttered Internal 3D Convective Circulation (Zero Overlapping Arrows)
-    # 4a. Single bold gently swirling rising thermal core plume with 2 well-spaced upward cones
-    t_core = np.linspace(0.0, 1.0, 120)
-    z_core = 0.22 + 4.74 * t_core
-    r_swirl = 0.13 * (1.0 - 0.55 * np.clip((z_core - 3.2) / 1.75, 0.0, 1.0))
-    th_sw = math.radians(-46.0) + 1.50 * math.pi * t_core
-    x_c = r_swirl * np.cos(th_sw)
-    y_c = r_swirl * np.sin(th_sw)
-    T_c = 1690.0 - 420.0 * t_core
-    scene.add_motion_streamline(
-        x_c, y_c, z_core, values=T_c, cmap="mcm_convect_div",
-        lw=2.45, alpha=0.98, arrow_fracs=(0.20, 0.70), arrow_len=0.30,
-        vmin=780.0, vmax=1650.0, halo=True, zorder=9,
-    )
-    plume_anchor = (
-        float(np.interp(0.89, t_core, x_c)),
-        float(np.interp(0.89, t_core, y_c)),
-        float(np.interp(0.89, t_core, z_core)),
+    # 4. Lush, High-Contrast 3D Thermal-Fluid Convection Field (23+ Smooth Strands, Sparse Cones)
+    # 4a. Swirling Lateral Fuel/Air Burner Jet (5 fluid strands starting strictly INSIDE open cavity)
+    jet_curves: List[Tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+    jet_temps: List[np.ndarray] = []
+    t_j = np.linspace(0.0, 1.0, 100)
+    jet_offsets = [
+        (0.00,  0.00, 0.14),   # Hero center burner jet filament
+        (0.07, -0.04, 0.24),
+        (-0.07, 0.04, 0.19),
+        (0.11,  0.05, 0.30),
+        (-0.10, -0.05, 0.15),
+    ]
+    for dz_j, dth_j, r_end_j in jet_offsets:
+        # Strictly inside open cutaway cavity (r <= 1.44, ang <= -4 deg) -> ZERO wall-face paint-over
+        r_j = 1.44 * ((1.0 - t_j) ** 1.15) + r_end_j * (t_j ** 0.85)
+        ang_j = math.radians(-5.5) + dth_j - math.radians(48.0) * (t_j ** 1.05)
+        z_j = (
+            (0.56 + dz_j) * ((1.0 - t_j) ** 1.45)
+            + (0.28 + 0.32 * dz_j) * (1.0 - (1.0 - t_j) ** 1.45)
+            + 0.85 * (t_j ** 2.4)
+        )
+        x_j = r_j * np.cos(ang_j)
+        y_j = r_j * np.sin(ang_j)
+        # Rapid heating from cool inlet gas (760 K) -> ochre mixing -> hot combustion core (1580 K)
+        T_j = 760.0 + 820.0 * (t_j ** 1.22)
+        jet_curves.append((x_j, y_j, z_j))
+        jet_temps.append(T_j)
+
+    scene.add_fluid_stream_bundle(
+        curves=jet_curves,
+        values_list=jet_temps,
+        cmap="mcm_convect_div",
+        lw_hero=2.05,
+        lw_companion=1.22,
+        alpha_hero=0.95,
+        alpha_companion=0.80,
+        hero_indices=(0,),
+        arrow_fracs={0: (0.34,)},
+        arrow_len=0.27,
+        ribbon_pairs=((0, 1), (0, 2)),
+        ribbon_alpha=0.14,
+        vmin=700.0,
+        vmax=1700.0,
+        halo_hero=False,
+        alpha_taper=(0.08, 0.18),
+        zorder=9,
     )
 
-    # 4b. Two wide, cleanly separated outer descending wall recirculation loops (1 symmetric cool cone each)
-    cone_avoid_pts = [
-        np.array([float(np.interp(0.20, t_core, x_c)), float(np.interp(0.20, t_core, y_c)), float(np.interp(0.20, t_core, z_core))]),
-        np.array([float(np.interp(0.70, t_core, x_c)), float(np.interp(0.70, t_core, y_c)), float(np.interp(0.70, t_core, z_core))]),
+    # 4b. Braided Rising Buoyant Thermal Core Plume (8 intertwined helical strands -> dome throat -> flue)
+    t_core = np.linspace(0.0, 1.0, 150)
+    z_core = 0.20 + 4.78 * t_core
+    # Smooth funnel contraction through conical dome throat (z = 3.2 .. 4.35)
+    throat_scale = np.interp(z_core, z_shell, ri_shell) / r_in_cyl
+    plume_curves: List[Tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+    plume_temps: List[np.ndarray] = []
+    plume_specs = [
+        # (r_base, turns, phase_deg, T_top_offset)
+        (0.09, 1.90,  -46.0,   45.0),   # Hero strand 0 (inner hot core)
+        (0.16, 1.75,   -1.0,  -20.0),
+        (0.24, 1.65,   44.0,  -85.0),   # Hero strand 2 (upper-throat cone carrier)
+        (0.13, 2.00,   89.0,   20.0),
+        (0.22, 1.80,  134.0,  -60.0),
+        (0.31, 1.60,  179.0, -120.0),
+        (0.18, 1.85,  224.0,  -35.0),
+        (0.35, 1.52,  269.0, -145.0),
     ]
+    plume_anchor = (0.08, -0.08, 4.42)
+    cone_avoid_pts: List[np.ndarray] = []
+
+    for idx_p, (r_b, trn_p, ph_deg, dT_p) in enumerate(plume_specs):
+        r_p = r_b * (0.85 + 0.35 * np.sin(math.pi * np.clip(t_core * 1.15, 0.0, 1.0))) * (0.42 + 0.58 * throat_scale)
+        th_p = math.radians(ph_deg) + 2.0 * math.pi * trn_p * t_core
+        x_p = r_p * np.cos(th_p)
+        y_p = r_p * np.sin(th_p)
+        T_p = np.clip(1670.0 + dT_p - 380.0 * (t_core ** 0.90), 1140.0, 1700.0)
+        plume_curves.append((x_p, y_p, z_core))
+        plume_temps.append(T_p)
+        if idx_p == 0:
+            plume_anchor = (
+                float(np.interp(0.88, t_core, x_p)),
+                float(np.interp(0.88, t_core, y_p)),
+                float(np.interp(0.88, t_core, z_core)),
+            )
+            cone_avoid_pts.append(
+                np.array([float(np.interp(0.28, t_core, x_p)), float(np.interp(0.28, t_core, y_p)), float(np.interp(0.28, t_core, z_core))])
+            )
+        elif idx_p == 2:
+            cone_avoid_pts.append(
+                np.array([float(np.interp(0.73, t_core, x_p)), float(np.interp(0.73, t_core, y_p)), float(np.interp(0.73, t_core, z_core))])
+            )
+
+    scene.add_fluid_stream_bundle(
+        curves=plume_curves,
+        values_list=plume_temps,
+        cmap="mcm_convect_div",
+        lw_hero=2.30,
+        lw_companion=1.30,
+        alpha_hero=0.97,
+        alpha_companion=0.82,
+        hero_indices=(0, 2),
+        arrow_fracs={0: (0.28,), 2: (0.73,)},
+        arrow_len=0.31,
+        ribbon_pairs=((0, 1), (3, 4), (5, 6)),
+        ribbon_alpha=0.13,
+        vmin=700.0,
+        vmax=1700.0,
+        halo_hero=False,
+        alpha_taper=(0.08, 0.04),
+        zorder=9,
+    )
+
+    # 4c. Multi-Ring Nested 3D Toroidal Wall Recirculation Eddies (4 Left + 4 Right + 2 3D Depth = 10 closed loops)
+    eddy_loops: List[Tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+    eddy_temps: List[np.ndarray] = []
     recirc_anchor = (1.18, -0.30, 2.25)
-    for ang_l, sw_sign in ((-78.0, -1.0), (-14.0, 1.0)):
-        a0 = math.radians(ang_l)
-        s = np.linspace(0.0, 1.0, 110)
-        th_loop = 2.0 * math.pi * (0.04 + 0.90 * s)
-        # Inner leg at r=0.58, outer descending leg at r=1.22 (~0.79 * r_inner), wide air gap from center plume
-        r_mid = 0.90
-        r_amp = 0.32
-        z_mid = 1.66
-        z_amp = 1.16
-        cs_t = np.cos(th_loop)
-        sn_t = np.sin(th_loop)
-        r_lp = r_mid - r_amp * np.sign(cs_t) * (np.abs(cs_t) ** 0.72)
-        z_lp = z_mid + z_amp * np.sign(sn_t) * (np.abs(sn_t) ** 0.78)
-        az_lp = a0 + sw_sign * 0.08 * np.sin(th_loop)
+
+    # Nested concentric ring geometry parameters: (r_mid, r_amp, z_mid, z_amp, az_shift_deg)
+    ring_defs = [
+        (0.92, 0.44, 1.72, 1.32,  0.0),   # Outer primary wall-sweeping boundary loop (hero)
+        (0.91, 0.34, 1.70, 1.06,  3.5),   # 2nd nested convective ring
+        (0.90, 0.24, 1.68, 0.80,  7.0),   # 3rd nested convective ring
+        (0.89, 0.14, 1.66, 0.52, 10.5),   # Tight inner vortex eye loop
+    ]
+    s_lp = np.linspace(0.0, 1.0, 128)
+    # Full seamless closed 2*pi convective loop (zero awkward open break!)
+    th_loop = 2.0 * math.pi * s_lp
+    cs_t = np.cos(th_loop)
+    sn_t = np.sin(th_loop)
+
+    # Left cutaway lobe (indices 0..3) and Right cutaway lobe (indices 4..7)
+    for lobe_idx, (base_ang, sw_sign) in enumerate(((-77.0, -1.0), (-13.0, 1.0))):
+        for r_idx, (r_mid, r_amp, z_mid, z_amp, az_sh) in enumerate(ring_defs):
+            a0 = math.radians(base_ang - sw_sign * az_sh)
+            r_lp = r_mid - r_amp * np.sign(cs_t) * (np.abs(cs_t) ** 0.72)
+            z_lp = z_mid + z_amp * np.sign(sn_t) * (np.abs(sn_t) ** 0.78)
+            az_lp = a0 + sw_sign * 0.09 * np.sin(th_loop)
+            x_lp = r_lp * np.cos(az_lp)
+            y_lp = r_lp * np.sin(az_lp)
+            # Continuous physical thermal cycle: hot inner rise (1520 K) -> cooling dome -> cool wall downflow (780 K)
+            cool_span = 410.0 - 52.0 * r_idx
+            T_lp = np.clip(1160.0 + cool_span * cs_t - 85.0 * sn_t, 760.0, 1650.0)
+            eddy_loops.append((x_lp, y_lp, z_lp))
+            eddy_temps.append(T_lp)
+            if lobe_idx == 1 and r_idx == 0:
+                i_rc = 40
+                recirc_anchor = (float(x_lp[i_rc]), float(y_lp[i_rc]), float(z_lp[i_rc]))
+            if r_idx == 0:
+                cone_avoid_pts.append(np.array([(r_mid + r_amp) * math.cos(a0), (r_mid + r_amp) * math.sin(a0), z_mid + 0.25]))
+
+    # Two 3D mid-cavity depth recirculation loops (indices 8..9) bridging the toroidal volume
+    for ang_d, sw_d in ((-58.0, -1.0), (-32.0, 1.0)):
+        a0 = math.radians(ang_d)
+        r_lp = 0.88 - 0.36 * np.sign(cs_t) * (np.abs(cs_t) ** 0.72)
+        z_lp = 1.64 + 1.12 * np.sign(sn_t) * (np.abs(sn_t) ** 0.78)
+        az_lp = a0 + sw_d * 0.11 * np.sin(th_loop)
         x_lp = r_lp * np.cos(az_lp)
         y_lp = r_lp * np.sin(az_lp)
-        T_lp = 1190.0 + 450.0 * cs_t - 90.0 * sn_t
-        scene.add_motion_streamline(
-            x_lp, y_lp, z_lp, values=T_lp, cmap="mcm_convect_div",
-            lw=2.15, alpha=0.95, arrow_fracs=(0.44,), arrow_len=0.28,
-            vmin=780.0, vmax=1650.0, halo=True, zorder=9,
-        )
-        cone_avoid_pts.append(np.array([1.22 * math.cos(a0), 1.22 * math.sin(a0), z_mid + 0.30]))
-        if ang_l > -30.0:
-            # Exact point on upper-outer right loop shoulder cleanly above the downward teal cone
-            i_rc = 36
-            recirc_anchor = (float(x_lp[i_rc]), float(y_lp[i_rc]), float(z_lp[i_rc]))
+        T_lp = np.clip(1165.0 + 365.0 * cs_t - 80.0 * sn_t, 780.0, 1620.0)
+        eddy_loops.append((x_lp, y_lp, z_lp))
+        eddy_temps.append(T_lp)
 
-    # 5. Sparse, Unobstructed Depth-Cued 3D Tracer Particles (Filtered Clear of Cones & Plume Axis)
+    scene.add_convective_eddy_bundle(
+        loops=eddy_loops,
+        temps_list=eddy_temps,
+        cmap="mcm_convect_div",
+        lw_hero=2.20,
+        lw_nested=1.24,
+        alpha_hero=0.96,
+        alpha_nested=0.80,
+        hero_indices=(0, 4),
+        arrow_specs=((0, 0.45), (4, 0.45)),
+        arrow_len=0.30,
+        vmin=700.0,
+        vmax=1700.0,
+        halo_hero=False,
+        zorder=9,
+    )
+
+    # 5. Subtle Depth-Cued Rising Ember / Tracer Particles Riding Along the Braided Plume
     rng = np.random.default_rng(31)
     pxs_l, pys_l, pzs_l, pts_l = [], [], [], []
-    for _ in range(120):
-        if len(pxs_l) >= 12:
+    for _ in range(160):
+        if len(pxs_l) >= 16:
             break
-        pz = float(rng.uniform(0.45, 3.65))
-        p_rmax = float(np.interp(pz, z_shell, ri_shell * 0.70))
-        pr = float(rng.uniform(0.32, 0.80)) * p_rmax
-        pang = math.radians(float(rng.uniform(-74.0, -18.0)))
-        px = pr * math.cos(pang)
-        py = pr * math.sin(pang)
+        t_em = float(rng.uniform(0.08, 0.78))
+        strand_idx = int(rng.integers(0, len(plume_curves)))
+        xp_s, yp_s, zp_s = plume_curves[strand_idx]
+        idx_s = int(t_em * (len(xp_s) - 1))
+        px = float(xp_s[idx_s]) + float(rng.uniform(-0.07, 0.07))
+        py = float(yp_s[idx_s]) + float(rng.uniform(-0.07, 0.07))
+        pz = float(zp_s[idx_s])
         cand = np.array([px, py, pz])
-        if pr >= 0.28 and all(float(np.linalg.norm(cand - ap)) >= 0.52 for ap in cone_avoid_pts):
+        if all(float(np.linalg.norm(cand - ap)) >= 0.48 for ap in cone_avoid_pts):
             pxs_l.append(px)
             pys_l.append(py)
             pzs_l.append(pz)
-            pts_l.append(float(np.clip(1650.0 - 520.0 * (pr / max(p_rmax, 0.2)) - 95.0 * pz, 700.0, 1700.0)))
+            pts_l.append(float(np.clip(1680.0 - 400.0 * t_em, 980.0, 1700.0)))
     scene.add_3d_particles(
         pxs_l, pys_l, pzs_l, values=pts_l,
-        cmap="mcm_thermal_matte", s=16.0, alpha=0.86, edgecolor="#3B2A22", zorder=10,
+        cmap="mcm_thermal_matte", s=9.5, alpha=0.82, edgecolor="#6A3B28", zorder=10,
     )
 
     # 6. Inlet Fuel/Air Vector & Upper Flue Exhaust Vector (Cleanly Exiting Above Rim)

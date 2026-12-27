@@ -1,4 +1,4 @@
-# mcm-paper-writer (v9.4)
+# mcm-paper-writer (v9.5)
 
 Year-agnostic, COMAP Outstanding-grade Agent Skill for end-to-end MCM/ICM mathematical modeling, scientific visualization, canonical `mcmthesis` LaTeX typesetting, editable native-OMML Word draft export, and automated judge-perspective verification across Problems A, B, C, D, E, and F.
 
@@ -29,6 +29,9 @@ Every blind validation paper is scored independently by a blind COMAP Red-Team r
 | **Batch 3B (v9.0 Brand-New Unseen)** | `n = 8` (Tracks A, B, C×2, D×2, E, F; initial v9.0) | **`8 / 8 (100%)`** (`13–22 oMathPara`, `434–744 oMath`) | **`3 / 8 (37.5%)` Immediate `PASS`** (`0` High: A `90.55`, C `90.15`, F `89.80`); `5 / 8` `CONDITIONAL_PASS`; **`0` `FAIL`** | **`84.54`** |
 | **Batch 3C (v9.1 Gates Verified)** | `n = 8` (same 8 unseen A–F after v9.1 gates on the 5 `COND` cases) | **`8 / 8 (100%)`** (`blue=0, blk=0, acc=0, str$=0`) | **`7 / 8 (87.5%) PASS`** (`0` High: C `93.60`, B `91.15`, A `90.55`, C `90.15`, D `89.80`, F `89.80`, E `89.10`); `1` `CONDITIONAL_PASS` (D `81.80`); **`0` `FAIL`** | **`89.49`** |
 | **Combined v9.0/v9.1 Cohort** | **`n = 12`** (`27` cumulative unique unseen A–F problems) | **`12 / 12 (100%)`** | **`11 / 12 (91.7%) PASS`**, `1` `CONDITIONAL_PASS`, **`0` `FAIL`** | **`90.06`** |
+
+### v9.5 High-Contrast 3D CFD Fluid Bundles & Flow-Density Decoupling
+- **Decoupled Fluid Density vs. Sparse Arrowheads (`mcm_3d_scene_kit.py`)**: Added `add_fluid_stream_bundle()` (multi-strand alpha-tapered flow fields + translucent 3D stream-ribbon sheets), `add_vortex_bundle()` (braided 4-strand helical vortex tubes), and `add_convective_eddy_bundle()` (nested concentric 3D thermal circulation loops) backed by deepened zero-neon CFD colormaps (`mcm_aero_speed`, `mcm_convect_div`, `mcm_thermal_matte`). Produces lush 20–36 strand continuous fluid motion while keeping directional 3D cones sparse and strictly de-overlapped (`arrowhead_overlaps = 0`, `callout_crossings = 0`, `neon_pct = 0.0%`, verified on `ex_21` and `ex_22`).
 
 ### v9.4 Implicit Anti-Overlap Arrow, Anti-Border-Jam & Clean Pointer Constraints
 - **3D Horizontal-First Monotonic Non-Crossing Pointer Solver & Arrowhead De-Overlapping (`mcm_3d_scene_kit.py`)**: Automatically projects 3D meshes and force vectors before save, assigns callouts strictly to the same outer side, applies L2-optimal monotonic vertical separation for short pure-horizontal hairlines (`callout_crossings = 0`, max angle `<= 4.5°`), and defers/filters 3D flow-trajectory cones against projected screen distance (`min_arrow_sep = 0.048`, `arrowhead_overlaps = 0`).
