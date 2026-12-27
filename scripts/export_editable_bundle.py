@@ -61,6 +61,39 @@ def _unicode_math_text(s: str) -> str:
     return out
 
 
+def _shade_hex(hex_c: str, factor: float = 0.88) -> str:
+    """Return a slightly darker or lighter flat-matte shade of a hex color."""
+    c = (hex_c or "#DCE6F2").strip().lstrip("#")
+    if len(c) != 6:
+        return "#CBD5E1"
+    r = max(0, min(255, int(round(int(c[0:2], 16) * factor))))
+    g = max(0, min(255, int(round(int(c[2:4], 16) * factor))))
+    b = max(0, min(255, int(round(int(c[4:6], 16) * factor))))
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def _build_pptx_freeform(s1, pts_in: List[Tuple[float, float]], fill_hex: Optional[str], stroke_hex: Optional[str],
+                         stroke_pt: float = 1.0, dashed: bool = False):
+    """Build a closed native PowerPoint freeform polygon from slide-inch coordinates."""
+    fb = s1.shapes.build_freeform(Inches(pts_in[0][0]), Inches(pts_in[0][1]))
+    fb.add_line_segments([(Inches(px), Inches(py)) for px, py in pts_in[1:]], close=True)
+    shp = fb.convert_to_shape()
+    shp.shadow.inherit = False
+    if fill_hex and fill_hex != "none":
+        shp.fill.solid()
+        shp.fill.fore_color.rgb = _rgb(fill_hex)
+    else:
+        shp.fill.background()
+    if stroke_hex and stroke_hex != "none" and stroke_pt > 0.0:
+        shp.line.color.rgb = _rgb(stroke_hex)
+        shp.line.width = Pt(max(0.6, stroke_pt))
+        if dashed:
+            shp.line.dash_style = MSO_LINE_DASH_STYLE.DASH
+    else:
+        shp.line.fill.background()
+    return shp
+
+
 def _export_pptx(canvas: MCMDiagramCanvas, pptx_path: str, title: str = "") -> None:
     prs = Presentation()
     prs.slide_width = Inches(SLIDE_W)
@@ -94,10 +127,117 @@ def _export_pptx(canvas: MCMDiagramCanvas, pptx_path: str, title: str = "") -> N
         w = Inches(max(0.15, rec["w"] * scale))
         h = Inches(max(0.15, rec["h"] * scale))
         kind = rec["kind"]
-        if kind == "circle":
+        lines = [rec["title"]] if (kind == "zone" and rec.get("title")) else rec.get("lines", [])
+        txt_col = rec.get("text_color", "#141C24")
+        fsize = max(8.0, rec.get("font_size", 11.0) * scale * 58.0)
+
+        # Frameless direct callout note -> clean borderless textbox (zero enclosing card)
+        if kind == "callout_note":
+            tb = s1.shapes.add_textbox(x, y, w, h)
+            tf = tb.text_frame
+            tf.word_wrap = True
+            tf.margin_left = tf.margin_right = Pt(2)
+            tf.margin_top = tf.margin_bottom = Pt(1)
+            align_key = str(rec.get("align", "left")).lower()
+            p_align = PP_ALIGN.CENTER if align_key == "center" else (PP_ALIGN.RIGHT if align_key == "right" else PP_ALIGN.LEFT)
+            note_col = rec.get("text_color", rec.get("color", "#2B3640"))
+            for i, line in enumerate(lines):
+                p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+                p.alignment = p_align
+                r = p.add_run()
+                r.text = _unicode_math_text(line)
+                r.font.name = "Times New Roman"
+                r.font.size = Pt(min(13.5, fsize if i == 0 else max(7.8, fsize - 0.8)))
+                r.font.bold = (i == 0 and bool(rec.get("bold_first", False)))
+                r.font.color.rgb = _rgb(note_col)
+            shape_map[rec["id"]] = tb
+            continue
+
+        # 3D isometric slabs / prisms: native freeform vector faces when poly_pts provided
+        if kind in ("iso_slab", "iso_prism") and rec.get("poly_pts"):
+            poly_pts = rec["poly_pts"]
+            base_fill = rec.get("fill", "#DCE6F2")
+            base_stroke = None if (rec.get("borderless") or rec.get("stroke") == "none") else rec.get("stroke", "#1D3557")
+            sw_pt = max(0.75, rec.get("stroke_w", 1.2) * 0.75)
+            primary_shp = None
+
+            if isinstance(poly_pts, dict):
+                face_order = [
+                    ("side", _shade_hex(base_fill, 0.82)),
+                    ("right", _shade_hex(base_fill, 0.82)),
+                    ("front", _shade_hex(base_fill, 0.90)),
+                    ("left", _shade_hex(base_fill, 0.90)),
+                    ("top", base_fill),
+                ]
+                seen_faces = set()
+                for fname, f_col in face_order:
+                    pts_raw = poly_pts.get(fname)
+                    if pts_raw and len(pts_raw) >= 3:
+                        pts_in = [(ox + float(px) * scale, oy + float(py) * scale) for px, py in pts_raw]
+                        f_override = rec.get(f"{fname}_fill", f_col)
+                        primary_shp = _build_pptx_freeform(s1, pts_in, f_override, base_stroke, sw_pt, bool(rec.get("dashed")))
+                        seen_faces.add(fname)
+                for fname, pts_raw in poly_pts.items():
+                    if fname not in seen_faces and isinstance(pts_raw, (list, tuple)) and len(pts_raw) >= 3:
+                        pts_in = [(ox + float(px) * scale, oy + float(py) * scale) for px, py in pts_raw]
+                        primary_shp = _build_pptx_freeform(s1, pts_in, base_fill, base_stroke, sw_pt, bool(rec.get("dashed")))
+            elif isinstance(poly_pts, (list, tuple)) and len(poly_pts) >= 1 and isinstance(poly_pts[0], dict):
+                for face_d in poly_pts:
+                    pts_raw = face_d.get("pts", [])
+                    if len(pts_raw) >= 3:
+                        pts_in = [(ox + float(px) * scale, oy + float(py) * scale) for px, py in pts_raw]
+                        f_col = face_d.get("fill", base_fill)
+                        s_col = face_d.get("stroke", base_stroke)
+                        primary_shp = _build_pptx_freeform(s1, pts_in, f_col, s_col, sw_pt, bool(rec.get("dashed")))
+            elif isinstance(poly_pts, (list, tuple)) and len(poly_pts) >= 3:
+                pts_in = [(ox + float(px) * scale, oy + float(py) * scale) for px, py in poly_pts]
+                primary_shp = _build_pptx_freeform(s1, pts_in, base_fill, base_stroke, sw_pt, bool(rec.get("dashed")))
+
+            if lines:
+                tb = s1.shapes.add_textbox(x, y, w, h)
+                tf = tb.text_frame
+                tf.word_wrap = True
+                tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+                for i, line in enumerate(lines):
+                    p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+                    p.alignment = PP_ALIGN.CENTER
+                    r = p.add_run()
+                    r.text = _unicode_math_text(line)
+                    r.font.name = "Times New Roman"
+                    r.font.size = Pt(min(14.0, fsize if i == 0 else max(7.5, fsize - 1.0)))
+                    r.font.bold = (i == 0)
+                    r.font.color.rgb = _rgb(txt_col)
+                if primary_shp is None:
+                    primary_shp = tb
+            if primary_shp is not None:
+                shape_map[rec["id"]] = primary_shp
+                continue
+
+        if kind in ("circle", "ellipse"):
             shp = s1.shapes.add_shape(MSO_SHAPE.OVAL, x, y, w, h)
+        elif kind == "stadium":
+            try:
+                shp = s1.shapes.add_shape(MSO_SHAPE.FLOWCHART_TERMINATOR, x, y, w, h)
+            except Exception:
+                shp = s1.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, y, w, h)
+                try:
+                    shp.adjustments[0] = 0.5
+                except Exception:
+                    pass
+        elif kind == "diamond":
+            shp = s1.shapes.add_shape(MSO_SHAPE.DIAMOND, x, y, w, h)
+        elif kind == "hexagon":
+            shp = s1.shapes.add_shape(MSO_SHAPE.HEXAGON, x, y, w, h)
+        elif kind == "parallelogram":
+            shp = s1.shapes.add_shape(MSO_SHAPE.PARALLELOGRAM, x, y, w, h)
         elif kind == "cylinder":
             shp = s1.shapes.add_shape(MSO_SHAPE.CAN, x, y, w, h)
+        elif kind == "chevron":
+            shp = s1.shapes.add_shape(MSO_SHAPE.CHEVRON, x, y, w, h)
+        elif kind == "iso_prism":
+            shp = s1.shapes.add_shape(MSO_SHAPE.CUBE, x, y, w, h)
+        elif kind == "iso_slab":
+            shp = s1.shapes.add_shape(MSO_SHAPE.PARALLELOGRAM, x, y, w, h)
         else:
             shp = s1.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, y, w, h)
             try:
@@ -121,9 +261,6 @@ def _export_pptx(canvas: MCMDiagramCanvas, pptx_path: str, title: str = "") -> N
         tf = shp.text_frame
         tf.word_wrap = True
         tf.vertical_anchor = MSO_ANCHOR.TOP if kind == "zone" else MSO_ANCHOR.MIDDLE
-        lines = [rec["title"]] if (kind == "zone" and rec.get("title")) else rec.get("lines", [])
-        txt_col = rec.get("text_color", "#141C24")
-        fsize = max(8.0, rec.get("font_size", 11.0) * scale * 58.0)
         for i, line in enumerate(lines):
             p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
             p.alignment = PP_ALIGN.CENTER
@@ -267,21 +404,35 @@ def _export_pptx(canvas: MCMDiagramCanvas, pptx_path: str, title: str = "") -> N
     part_specs = [
         (MSO_SHAPE.ROUNDED_RECTANGLE, "Primary Module", canvas.theme["primary_fill"], canvas.theme["primary"]),
         (MSO_SHAPE.ROUNDED_RECTANGLE, "Secondary Module", canvas.theme["secondary_fill"], canvas.theme["secondary"]),
-        (MSO_SHAPE.ROUNDED_RECTANGLE, "Accent Highlight", canvas.theme["accent_fill"], canvas.theme["accent"]),
-        (MSO_SHAPE.OVAL, "State / Assumption", "#FFFFFF", canvas.theme["primary"]),
-        (MSO_SHAPE.ROUNDED_RECTANGLE, "Dataset / Ledger", canvas.theme["neutral_fill"], canvas.theme["neutral"]),
+        (MSO_SHAPE.DIAMOND, "Decision Gate", canvas.theme["accent_fill"], canvas.theme["accent"]),
+        (MSO_SHAPE.HEXAGON, "Core Solver", canvas.theme["primary_fill"], canvas.theme["primary"]),
+        (MSO_SHAPE.OVAL, "Trigger / State", "#FFFFFF", canvas.theme["primary"]),
+        (MSO_SHAPE.CAN, "Dataset", canvas.theme["neutral_fill"], canvas.theme["neutral"]),
+        (MSO_SHAPE.PARALLELOGRAM, "Data I/O", canvas.theme["secondary_fill"], canvas.theme["secondary"]),
+        (MSO_SHAPE.CHEVRON, "Pipeline Stage", canvas.theme["primary_fill"], canvas.theme["primary"]),
+        (MSO_SHAPE.FLOWCHART_TERMINATOR, "Start / Terminal", "#FFFFFF", canvas.theme["secondary"]),
+        (MSO_SHAPE.CUBE, "3D Layer Slab", canvas.theme["neutral_fill"], canvas.theme["primary"]),
     ]
     for i, (mshape, lbl, fl, st) in enumerate(part_specs):
-        sh = s2.shapes.add_shape(mshape, Inches(0.6 + i * 2.45), Inches(1.1), Inches(2.1), Inches(0.95))
+        row = i // 5
+        col_i = i % 5
+        sh = s2.shapes.add_shape(
+            mshape,
+            Inches(0.6 + col_i * 2.45),
+            Inches(0.95 + row * 1.15),
+            Inches(2.1),
+            Inches(0.88),
+        )
         sh.shadow.inherit = False
         sh.fill.solid(); sh.fill.fore_color.rgb = _rgb(fl)
         sh.line.color.rgb = _rgb(st); sh.line.width = Pt(1.25)
+        sh.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
         p = sh.text_frame.paragraphs[0]; p.alignment = PP_ALIGN.CENTER
-        r = p.add_run(); r.text = lbl; r.font.name = "Times New Roman"; r.font.size = Pt(11); r.font.bold = True
+        r = p.add_run(); r.text = lbl; r.font.name = "Times New Roman"; r.font.size = Pt(10.5); r.font.bold = True
         r.font.color.rgb = _rgb("#141C24")
 
     for i, (tier, cfg) in enumerate(ARROW_TIERS.items()):
-        yy = Inches(2.7 + i * 0.65)
+        yy = Inches(3.55 + i * 0.62)
         tb = s2.shapes.add_textbox(Inches(0.6), yy - Inches(0.14), Inches(2.2), Inches(0.3))
         r = tb.text_frame.paragraphs[0].add_run()
         r.text = f"Arrow Tier: {tier}"
@@ -311,20 +462,36 @@ def _export_drawio(canvas: MCMDiagramCanvas, drawio_path: str) -> None:
         id_map[rec["id"]] = cur_id
         kind = rec["kind"]
         lbl = escape(_unicode_math_text(rec["title"])) if kind == "zone" else escape("<br/>".join(_unicode_math_text(ln) for ln in rec.get("lines", [])))
-        fl = rec.get("fill", "#FFFFFF")
-        st = "none" if rec.get("borderless") else rec.get("stroke", "#1D3557")
-        style_parts = [f"fillColor={fl}", f"strokeColor={st}", "html=1", "whiteSpace=wrap", "fontFamily=Times New Roman"]
-        if kind == "circle":
-            style_parts.append("ellipse")
-        elif kind == "cylinder":
-            style_parts.append("shape=cylinder3;size=12")
+        if kind == "callout_note":
+            note_col = rec.get("text_color", rec.get("color", "#2B3640"))
+            style = f"text;strokeColor=none;fillColor=none;align=left;fontColor={note_col};html=1;whiteSpace=wrap;fontFamily=Times New Roman;"
         else:
-            style_parts.append("rounded=1;arcSize=6")
-        if rec.get("dashed"):
-            style_parts.append("dashed=1")
-        if kind == "zone":
-            style_parts.append("verticalAlign=top;fontStyle=1")
-        style = ";".join(style_parts) + ";"
+            fl = rec.get("fill", "#FFFFFF")
+            st = "none" if (rec.get("borderless") or rec.get("stroke") == "none") else rec.get("stroke", "#1D3557")
+            style_parts = [f"fillColor={fl}", f"strokeColor={st}", "html=1", "whiteSpace=wrap", "fontFamily=Times New Roman"]
+            if kind in ("circle", "ellipse"):
+                style_parts.append("ellipse")
+            elif kind == "stadium":
+                style_parts.append("rounded=1;arcSize=50")
+            elif kind == "diamond":
+                style_parts.append("rhombus")
+            elif kind == "hexagon":
+                style_parts.append("shape=hexagon;perimeter=hexagonPerimeter2;size=0.16")
+            elif kind == "parallelogram":
+                style_parts.append("shape=parallelogram;perimeter=parallelogramPerimeter;size=0.14")
+            elif kind == "cylinder":
+                style_parts.append("shape=cylinder3;size=12")
+            elif kind == "chevron":
+                style_parts.append("shape=step;perimeter=stepPerimeter;size=14")
+            elif kind in ("iso_slab", "iso_prism"):
+                style_parts.append("shape=cube;size=12")
+            else:
+                style_parts.append("rounded=1;arcSize=6")
+            if rec.get("dashed"):
+                style_parts.append("dashed=1")
+            if kind == "zone":
+                style_parts.append("verticalAlign=top;fontStyle=1")
+            style = ";".join(style_parts) + ";"
         cells.append(
             f'<mxCell id="{cur_id}" value="{lbl}" style="{style}" vertex="1" parent="1">'
             f'<mxGeometry x="{rec["x"]:.1f}" y="{rec["y"]:.1f}" width="{rec["w"]:.1f}" height="{rec["h"]:.1f}" as="geometry"/>'
@@ -564,10 +731,49 @@ def _render_mpl_vectors_to_slide(s1, fig, left_in: float, top_y: float, w_in: fl
 
     drawn_axes_bboxes: List[Tuple[float, float, float, float]] = []
 
-    # 1. Axes frames + 2D scalar heatmap tiles + PolyCollection/contourf + patches + lines + scatter
+    # 1. Axes frames + 2D scalar heatmap tiles + PolyCollection/contourf + 3D vectors + patches + lines + scatter
+    try:
+        from mpl_toolkits.mplot3d import proj3d as _proj3d
+        from mpl_toolkits.mplot3d.art3d import (
+            Poly3DCollection as _Poly3DCol,
+            Line3DCollection as _Line3DCol,
+            Path3DCollection as _Path3DCol,
+        )
+    except Exception:
+        _proj3d = None
+        _Poly3DCol = ()
+        _Line3DCol = ()
+        _Path3DCol = ()
+
+    def _add_polyline(pts_slide: List[Tuple[float, float]], lc: str, lw_pt: float, dashed: bool = False) -> bool:
+        if len(pts_slide) < 2:
+            return False
+        if len(pts_slide) == 2:
+            cn = s1.shapes.add_connector(
+                MSO_CONNECTOR.STRAIGHT,
+                Inches(pts_slide[0][0]), Inches(pts_slide[0][1]),
+                Inches(pts_slide[1][0]), Inches(pts_slide[1][1]),
+            )
+            cn.line.color.rgb = _rgb(lc)
+            cn.line.width = Pt(lw_pt)
+            if dashed:
+                cn.line.dash_style = MSO_LINE_DASH_STYLE.DASH
+            return True
+        fb = s1.shapes.build_freeform(Inches(pts_slide[0][0]), Inches(pts_slide[0][1]))
+        fb.add_line_segments([(Inches(px), Inches(py)) for px, py in pts_slide[1:]], close=False)
+        fshp = fb.convert_to_shape()
+        fshp.shadow.inherit = False
+        fshp.fill.background()
+        fshp.line.color.rgb = _rgb(lc)
+        fshp.line.width = Pt(lw_pt)
+        if dashed:
+            fshp.line.dash_style = MSO_LINE_DASH_STYLE.DASH
+        return True
+
     for ax in fig.axes:
         if not ax.get_visible():
             continue
+        is_3d = (getattr(ax, "name", "") == "3d")
         try:
             ab = ax.get_window_extent(renderer=renderer)
             ax0, ay1 = _to_slide(ab.x0, ab.y0)
@@ -583,7 +789,8 @@ def _render_mpl_vectors_to_slide(s1, fig, left_in: float, top_y: float, w_in: fl
                 if inter / min(area_cur, e_area) > 0.65:
                     overlaps_earlier = True
                     break
-            patch_vis = ax.patch.get_visible() and ax.get_frame_on()
+            frame_fn = getattr(ax, "get_frame_on", None)
+            patch_vis = ax.patch.get_visible() and (bool(frame_fn()) if callable(frame_fn) else True)
             p_alpha = ax.patch.get_alpha()
             try:
                 fc_rgba = mcolors.to_rgba(ax.patch.get_facecolor())
@@ -592,7 +799,8 @@ def _render_mpl_vectors_to_slide(s1, fig, left_in: float, top_y: float, w_in: fl
             except Exception:
                 fc_alpha, ax_fc_hex = 1.0, "#FFFFFF"
             is_transparent_overlay = (
-                overlaps_earlier
+                is_3d
+                or overlaps_earlier
                 or (not patch_vis)
                 or (p_alpha is not None and float(p_alpha) <= 0.05)
                 or (fc_alpha <= 0.05)
@@ -608,6 +816,37 @@ def _render_mpl_vectors_to_slide(s1, fig, left_in: float, top_y: float, w_in: fl
                 geom_count += 1
         except Exception:
             continue
+
+        # Native 3D back panes & 3D axis spines when Axes3D
+        if is_3d:
+            for axis_3d in (ax.xaxis, ax.yaxis, ax.zaxis):
+                try:
+                    pane = axis_3d.pane
+                    if pane.get_visible() and getattr(pane, "fill", True):
+                        p_xy = np.asarray(pane.get_xy(), dtype=float)
+                        if p_xy.ndim == 2 and len(p_xy) >= 3:
+                            p_disp = pane.get_transform().transform(p_xy)
+                            p_slide = [_to_slide(float(px), float(py)) for px, py in p_disp]
+                            p_fc, p_fa = _rgba_hex_alpha(pane.get_facecolor(), default="#F8FAFC")
+                            p_ec, _ = _rgba_hex_alpha(pane.get_edgecolor(), default="#D6DEE6")
+                            if _add_freeform_poly(p_slide, p_fc, min(p_fa, 0.72), p_ec, 0.55):
+                                geom_count += 1
+                except Exception:
+                    pass
+            for axis_3d in (ax.xaxis, ax.yaxis, ax.zaxis):
+                try:
+                    ax_ln = axis_3d.line
+                    if ax_ln.get_visible():
+                        lx = np.asarray(ax_ln.get_xdata(), dtype=float)
+                        ly = np.asarray(ax_ln.get_ydata(), dtype=float)
+                        if len(lx) >= 2 and np.all(np.isfinite(lx)) and np.all(np.isfinite(ly)):
+                            ld = ax_ln.get_transform().transform(np.column_stack([lx, ly]))
+                            l_slide = [_to_slide(float(px), float(py)) for px, py in ld]
+                            lc_ax = _rgba_hex(ax_ln.get_color(), "#4A5568") or "#4A5568"
+                            if _add_polyline(l_slide, lc_ax, 0.75, dashed=False):
+                                geom_count += 1
+                except Exception:
+                    pass
 
         # Scalar 2D heatmap images (AxesImage) -> native vector grid cells (downsampled cleanly if >20x20)
         for im_a in ax.images:
@@ -686,18 +925,67 @@ def _render_mpl_vectors_to_slide(s1, fig, left_in: float, top_y: float, w_in: fl
             except Exception:
                 continue
 
-        # PolyCollection (fill_between CI ribbons) & filled ContourSet (contourf polygons) -> native Freeforms
-        poly_budget = 80
-        for col in ax.collections:
+        # PolyCollection / Poly3DCollection (3D surfaces, trisurfs, CI ribbons) & QuadContourSet(3D) -> native Freeforms
+        poly_budget = 380 if is_3d else 80
+        ordered_cols = sorted(ax.collections, key=lambda c: float(getattr(c, "get_zorder", lambda: 0)()))
+        for col in ordered_cols:
             if poly_budget <= 0:
                 break
             if not col.get_visible():
                 continue
+            cname = type(col).__name__
+            is_poly3d = bool(_Poly3DCol) and isinstance(col, _Poly3DCol)
             is_poly_col = isinstance(col, mcoll.PolyCollection)
-            is_filled_contour = (
-                type(col).__name__ == "QuadContourSet" and bool(getattr(col, "filled", True))
-            )
-            if not (is_poly_col or is_filled_contour):
+            is_contour_cls = cname in ("QuadContourSet", "QuadContourSet3D")
+            is_filled_contour = is_contour_cls and bool(getattr(col, "filled", True))
+            is_line_contour = is_contour_cls and not bool(getattr(col, "filled", True))
+            is_line3d_col = bool(_Line3DCol) and isinstance(col, _Line3DCol)
+
+            if is_line_contour or is_line3d_col:
+                try:
+                    paths = col.get_paths()
+                    ecs = col.get_edgecolor()
+                    lws = col.get_linewidth()
+                    tf = col.get_transform()
+                    line_cap = 45
+                    if paths:
+                        p_idxs = np.linspace(0, len(paths) - 1, min(len(paths), line_cap)).astype(int)
+                        for pi in p_idxs:
+                            arr_v = np.asarray(paths[pi].vertices, dtype=float)
+                            if arr_v.ndim != 2 or len(arr_v) < 2:
+                                continue
+                            mask = np.isfinite(arr_v[:, 0]) & np.isfinite(arr_v[:, 1])
+                            arr_v = arr_v[mask]
+                            if len(arr_v) < 2:
+                                continue
+                            if len(arr_v) > 40:
+                                arr_v = arr_v[np.linspace(0, len(arr_v) - 1, 40).astype(int)]
+                            disp = tf.transform(arr_v)
+                            pts_slide = [_to_slide(float(px), float(py)) for px, py in disp]
+                            ec_raw = ecs[pi % len(ecs)] if len(ecs) else "#334155"
+                            lw_raw = float(lws[pi % len(lws)]) if len(lws) else 0.75
+                            ec_hx = _rgba_hex(ec_raw, "#334155") or "#334155"
+                            if _add_polyline(pts_slide, ec_hx, max(0.5, lw_raw * 0.75), dashed=False):
+                                geom_count += 1
+                    elif is_line3d_col and _proj3d is not None and hasattr(col, "_segments3d"):
+                        segs = list(col._segments3d)[:line_cap]
+                        for si, seg in enumerate(segs):
+                            s_arr = np.asarray(seg, dtype=float)
+                            if s_arr.ndim != 2 or s_arr.shape[1] < 3 or len(s_arr) < 2:
+                                continue
+                            x2, y2, _ = _proj3d.proj_transform(s_arr[:, 0], s_arr[:, 1], s_arr[:, 2], ax.get_proj())
+                            disp = ax.transData.transform(np.column_stack([x2, y2]))
+                            pts_slide = [_to_slide(float(px), float(py)) for px, py in disp]
+                            ec_raw = ecs[si % len(ecs)] if len(ecs) else "#334155"
+                            lw_raw = float(lws[si % len(lws)]) if len(lws) else 0.9
+                            ec_hx = _rgba_hex(ec_raw, "#334155") or "#334155"
+                            if _add_polyline(pts_slide, ec_hx, max(0.55, lw_raw * 0.8), dashed=False):
+                                geom_count += 1
+                except Exception:
+                    pass
+                continue
+
+            if not (is_poly_col or is_poly3d or is_filled_contour):
                 continue
             try:
                 paths = col.get_paths()
@@ -708,9 +996,14 @@ def _render_mpl_vectors_to_slide(s1, fig, left_in: float, top_y: float, w_in: fl
                 lws = col.get_linewidth()
                 c_alpha = col.get_alpha()
                 tf = col.get_transform()
-                for pi, path_obj in enumerate(paths):
+                if is_poly3d and len(paths) > poly_budget:
+                    p_iter = [int(i) for i in np.linspace(0, len(paths) - 1, poly_budget).astype(int)]
+                else:
+                    p_iter = list(range(len(paths)))
+                for pi in p_iter:
                     if poly_budget <= 0:
                         break
+                    path_obj = paths[pi]
                     fc_raw = fcs[pi % len(fcs)] if len(fcs) else None
                     ec_raw = ecs[pi % len(ecs)] if len(ecs) else None
                     lw_raw = float(lws[pi % len(lws)]) if len(lws) else 0.0
@@ -824,71 +1117,104 @@ def _render_mpl_vectors_to_slide(s1, fig, left_in: float, top_y: float, w_in: fl
             except Exception:
                 continue
 
-        # Data curve polylines -> native PowerPoint Freeform or Straight Connectors
-        for ln in ax.lines[:40]:
+        # Data curve polylines (2D Line2D and 3D Line3D) -> native PowerPoint Freeform or Straight Connectors
+        for ln in ax.lines[:50]:
             if not ln.get_visible():
                 continue
             try:
-                xd = np.asarray(ln.get_xdata(orig=False), dtype=float)
-                yd = np.asarray(ln.get_ydata(orig=False), dtype=float)
-                mask = np.isfinite(xd) & np.isfinite(yd)
-                xd, yd = xd[mask], yd[mask]
-                if len(xd) < 2:
-                    continue
-                if len(xd) > 48:
-                    idx = np.linspace(0, len(xd) - 1, 48).astype(int)
-                    xd, yd = xd[idx], yd[idx]
-                disp = ln.get_transform().transform(np.column_stack([xd, yd]))
+                if is_3d and _proj3d is not None and hasattr(ln, "_verts3d"):
+                    x3, y3, z3 = ln._verts3d
+                    xa = np.asarray(x3, dtype=float)
+                    ya = np.asarray(y3, dtype=float)
+                    za = np.asarray(z3, dtype=float)
+                    mask = np.isfinite(xa) & np.isfinite(ya) & np.isfinite(za)
+                    xa, ya, za = xa[mask], ya[mask], za[mask]
+                    if len(xa) < 2:
+                        continue
+                    if len(xa) > 48:
+                        idx = np.linspace(0, len(xa) - 1, 48).astype(int)
+                        xa, ya, za = xa[idx], ya[idx], za[idx]
+                    x2, y2, _ = _proj3d.proj_transform(xa, ya, za, ax.get_proj())
+                    disp = ax.transData.transform(np.column_stack([x2, y2]))
+                else:
+                    xd = np.asarray(ln.get_xdata(orig=False), dtype=float)
+                    yd = np.asarray(ln.get_ydata(orig=False), dtype=float)
+                    mask = np.isfinite(xd) & np.isfinite(yd)
+                    xd, yd = xd[mask], yd[mask]
+                    if len(xd) < 2:
+                        continue
+                    if len(xd) > 48:
+                        idx = np.linspace(0, len(xd) - 1, 48).astype(int)
+                        xd, yd = xd[idx], yd[idx]
+                    disp = ln.get_transform().transform(np.column_stack([xd, yd]))
                 pts = [_to_slide(float(px), float(py)) for px, py in disp]
                 lc = _rgba_hex(ln.get_color(), "#1D3557") or "#1D3557"
                 lw = max(0.75, min(3.0, float(ln.get_linewidth() or 1.4) * 0.85))
-                if len(pts) == 2:
-                    cn = s1.shapes.add_connector(
-                        MSO_CONNECTOR.STRAIGHT,
-                        Inches(pts[0][0]), Inches(pts[0][1]),
-                        Inches(pts[1][0]), Inches(pts[1][1]),
-                    )
-                    cn.line.color.rgb = _rgb(lc)
-                    cn.line.width = Pt(lw)
-                    if ln.get_linestyle() in ("--", "-.", ":"):
-                        cn.line.dash_style = MSO_LINE_DASH_STYLE.DASH
-                else:
-                    fb = s1.shapes.build_freeform(Inches(pts[0][0]), Inches(pts[0][1]))
-                    fb.add_line_segments([(Inches(px), Inches(py)) for px, py in pts[1:]], close=False)
-                    fshp = fb.convert_to_shape()
-                    fshp.shadow.inherit = False
-                    fshp.fill.background()
-                    fshp.line.color.rgb = _rgb(lc)
-                    fshp.line.width = Pt(lw)
-                    if ln.get_linestyle() in ("--", "-.", ":"):
-                        fshp.line.dash_style = MSO_LINE_DASH_STYLE.DASH
-                geom_count += 1
+                is_dash = ln.get_linestyle() in ("--", "-.", ":")
+                if _add_polyline(pts, lc, lw, dashed=is_dash):
+                    geom_count += 1
             except Exception:
                 continue
 
-        # Scatter collections -> native oval tokens (capped cleanly per axes)
-        for col in ax.collections[:12]:
-            if not col.get_visible() or not isinstance(col, mcoll.PathCollection):
+        # Scatter collections (2D PathCollection and 3D Path3DCollection) -> native oval tokens
+        for col in ax.collections[:16]:
+            if not col.get_visible():
+                continue
+            is_path3d = bool(_Path3DCol) and isinstance(col, _Path3DCol)
+            if not (isinstance(col, mcoll.PathCollection) or is_path3d):
                 continue
             try:
-                offs = np.asarray(col.get_offsets(), dtype=float)
-                if offs.ndim != 2 or len(offs) == 0:
-                    continue
-                if len(offs) > 48:
-                    idx = np.linspace(0, len(offs) - 1, 48).astype(int)
-                    offs = offs[idx]
-                disp = col.get_offset_transform().transform(offs)
+                if is_3d and _proj3d is not None and hasattr(col, "_offsets3d"):
+                    x3, y3, z3 = col._offsets3d
+                    xa = np.asarray(x3, dtype=float)
+                    ya = np.asarray(y3, dtype=float)
+                    za = np.asarray(z3, dtype=float)
+                    mask = np.isfinite(xa) & np.isfinite(ya) & np.isfinite(za)
+                    xa, ya, za = xa[mask], ya[mask], za[mask]
+                    if len(xa) == 0:
+                        continue
+                    orig_idxs = np.arange(len(xa))
+                    if len(xa) > 56:
+                        sel = np.linspace(0, len(xa) - 1, 56).astype(int)
+                        xa, ya, za, orig_idxs = xa[sel], ya[sel], za[sel], orig_idxs[sel]
+                    x2, y2, _ = _proj3d.proj_transform(xa, ya, za, ax.get_proj())
+                    disp = ax.transData.transform(np.column_stack([x2, y2]))
+                else:
+                    offs = np.asarray(col.get_offsets(), dtype=float)
+                    if offs.ndim != 2 or len(offs) == 0:
+                        continue
+                    orig_idxs = np.arange(len(offs))
+                    if len(offs) > 48:
+                        sel = np.linspace(0, len(offs) - 1, 48).astype(int)
+                        offs, orig_idxs = offs[sel], orig_idxs[sel]
+                    disp = col.get_offset_transform().transform(offs)
                 fcs = col.get_facecolors()
-                c_hex = _rgba_hex(fcs[0], "#1D3557") if len(fcs) else "#1D3557"
-                dot_r = 0.045
-                for px, py in disp:
+                ecs = col.get_edgecolors()
+                c_alpha = col.get_alpha()
+                sizes = col.get_sizes()
+                for di, (px, py) in enumerate(disp):
+                    oi = int(orig_idxs[di])
+                    fc_raw = fcs[oi % len(fcs)] if len(fcs) else None
+                    ec_raw = ecs[oi % len(ecs)] if len(ecs) else None
+                    fc_hx, fc_a = _rgba_hex_alpha(fc_raw, default=None, artist_alpha=c_alpha) if fc_raw is not None else (None, 0.0)
+                    ec_hx, _ = _rgba_hex_alpha(ec_raw, default=None, artist_alpha=c_alpha) if ec_raw is not None else (None, 0.0)
+                    if not fc_hx and not ec_hx:
+                        continue
+                    sz_v = float(sizes[oi % len(sizes)]) if len(sizes) else 36.0
+                    dot_r = max(0.032, min(0.085, 0.030 + 0.0045 * (sz_v ** 0.5)))
                     sx, sy = _to_slide(float(px), float(py))
                     dot = s1.shapes.add_shape(MSO_SHAPE.OVAL, Inches(sx - dot_r), Inches(sy - dot_r), Inches(2 * dot_r), Inches(2 * dot_r))
                     dot.shadow.inherit = False
-                    dot.fill.solid()
-                    dot.fill.fore_color.rgb = _rgb(c_hex or "#1D3557")
-                    dot.line.color.rgb = RGBColor(255, 255, 255)
-                    dot.line.width = Pt(0.4)
+                    if fc_hx:
+                        _apply_solid_fill_rgba(dot, fc_hx, fc_a)
+                    else:
+                        dot.fill.background()
+                    if ec_hx:
+                        dot.line.color.rgb = _rgb(ec_hx)
+                        dot.line.width = Pt(0.65)
+                    else:
+                        dot.line.color.rgb = RGBColor(255, 255, 255)
+                        dot.line.width = Pt(0.4)
                     geom_count += 1
             except Exception:
                 continue

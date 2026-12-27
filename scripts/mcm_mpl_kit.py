@@ -17,6 +17,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.gridspec import GridSpec
+from matplotlib.ticker import MaxNLocator
+from mpl_toolkits.mplot3d import proj3d
 import numpy as np
 from PIL import Image
 
@@ -216,8 +219,12 @@ def save_mcm_figure(
     except Exception:
         tight_w_in = float(fig.get_figwidth())
 
-    # Account for tight bbox_inches padding (0.24 in * 2) plus SVG viewBox padding (32 pt / 72 in)
-    svg_pad_in = 2.0 * 0.24 + (32.0 / 72.0)
+    has_3d_axes = any(getattr(ax_i, "name", "") == "3d" for ax_i in fig.axes)
+    png_pad_in = 0.36 if has_3d_axes else 0.22
+    svg_pad_extra = 0.36 if has_3d_axes else 0.24
+
+    # Account for tight bbox_inches padding plus SVG viewBox padding (32 pt / 72 in)
+    svg_pad_in = 2.0 * svg_pad_extra + (32.0 / 72.0)
     print_pt_w = (15.8 / 2.54) * 72.0
     is_wide_canvas = max(tight_w_in + svg_pad_in, float(fig.get_figwidth())) > 10.5
     if is_wide_canvas:
@@ -235,7 +242,10 @@ def save_mcm_figure(
         legend_cap_pt = 12.8 if is_wide_canvas else 15.5
         legend_texts = set()
         for ax_i in fig.axes:
-            leg = ax_i.get_legend()
+            try:
+                leg = ax_i.get_legend()
+            except Exception:
+                leg = None
             if leg is not None:
                 for lt in leg.get_texts():
                     legend_texts.add(id(lt))
@@ -266,7 +276,7 @@ def save_mcm_figure(
         except Exception:
             pass
 
-    fig.savefig(abs_png, dpi=dpi, bbox_inches="tight", pad_inches=0.22, facecolor="white")
+    fig.savefig(abs_png, dpi=dpi, bbox_inches="tight", pad_inches=png_pad_in, facecolor="white")
 
     # Universal editable delivery for ALL self-made Matplotlib plots, maps, and annotated photos
     if export_editable:
@@ -283,7 +293,7 @@ def save_mcm_figure(
                 import re as _re
 
                 def _write_padded_svg() -> float:
-                    fig.savefig(svg_out, format="svg", bbox_inches="tight", pad_inches=0.24, facecolor="white")
+                    fig.savefig(svg_out, format="svg", bbox_inches="tight", pad_inches=svg_pad_extra, facecolor="white")
                     raw_svg = open(svg_out, encoding="utf-8").read()
                     m_vb = _re.search(r'viewBox="([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)"', raw_svg)
                     if m_vb:
@@ -301,7 +311,7 @@ def save_mcm_figure(
                 if nvw_pt > 0.0:
                     exact_req_pt = round(7.25 * (nvw_pt / print_pt_w), 2)
                     if _apply_font_floor(nvw_pt / 72.0):
-                        fig.savefig(abs_png, dpi=dpi, bbox_inches="tight", pad_inches=0.22, facecolor="white")
+                        fig.savefig(abs_png, dpi=dpi, bbox_inches="tight", pad_inches=png_pad_in, facecolor="white")
                         _write_padded_svg()
                 svg_ok = os.path.exists(svg_out)
             except Exception:
@@ -334,7 +344,18 @@ def save_mcm_figure(
                             artist.set_visible(False)
                             hidden.append(artist)
                     for ax_i in fig.axes:
-                        for sp in ax_i.spines.values():
+                        if getattr(ax_i, "name", "") == "3d":
+                            for axis_3d in (ax_i.xaxis, ax_i.yaxis, ax_i.zaxis):
+                                try:
+                                    for tk in axis_3d.get_major_ticks():
+                                        for sub in (tk.tick1line, tk.tick2line, tk.label1, tk.label2):
+                                            if sub.get_visible():
+                                                sub.set_visible(False)
+                                                hidden.append(sub)
+                                except Exception:
+                                    pass
+                            continue
+                        for sp in getattr(ax_i, "spines", {}).values():
                             if sp.get_visible():
                                 sp.set_visible(False)
                                 hidden.append(sp)
@@ -720,8 +741,11 @@ def plot_track_c_model_bakeoff(
         rmse, r2 = metrics_dict[name]
         ax.plot([0, lim], [0, lim], "--", color="#6C757D", lw=1.0, alpha=0.8)
         ax.scatter(y_true, yp, s=22, color=colors[idx % len(colors)], alpha=0.78, edgecolors="white", lw=0.4)
-        ax.text(0.05, 0.84, f"RMSE = {rmse:.2f}\n$R^2$ = {r2:.3f}", transform=ax.transAxes,
-                fontsize=8.0, bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="#CBD2D9", lw=0.7))
+        add_frameless_note(
+            ax, 0.05, 0.94,
+            f"RMSE = {rmse:.2f}\n$R^2$ = {r2:.3f}",
+            color="#2B3640", fontsize=8.3, ha="left", va="top",
+        )
         ax.set_title(f"({chr(97+idx)}) {name}", color=pal["primary"], fontsize=9.8)
         ax.set_xlim(0, lim); ax.set_ylim(0, lim)
         if idx >= 2:
@@ -957,21 +981,434 @@ def place_callout_clear(
     text: str,
     xy: Tuple[float, float],
     xytext: Tuple[float, float],
-    color: str = "#1B3B6F",
+    color: str = "#2B3640",
+    framed: bool = False,
+    ha: str = "left",
+    va: str = "center",
+    fontsize: float = 8.4,
 ) -> None:
-    """Place an offset annotation box clearly outside data/reference lines with a clean leader arrow."""
+    """Place an offset annotation cleanly in open whitespace with a subtle slate leader.
+
+    Defaults to frameless direct text (`framed=False`) without an enclosing rectangle.
+    When `framed=True` is explicitly requested, draws a whisper-quiet slate hairline card.
+    """
+    bbox_kw = (
+        dict(boxstyle="round,pad=0.28", fc="#FFFFFF", ec="#CBD5E1", lw=0.65, alpha=0.92)
+        if framed
+        else None
+    )
     ax.annotate(
         text,
         xy=xy,
         xytext=xytext,
         textcoords="axes fraction",
-        fontsize=7.8,
-        fontweight="bold",
+        fontsize=fontsize,
+        fontweight="semibold",
         color=color,
-        bbox=dict(boxstyle="round,pad=0.3", fc="white", ec=color, lw=0.85, alpha=0.96),
-        arrowprops=dict(arrowstyle="->", color=color, lw=1.2, shrinkA=3, shrinkB=5),
+        ha=ha,
+        va=va,
+        bbox=bbox_kw,
+        arrowprops=dict(arrowstyle="->", color="#4A5568", lw=0.85, shrinkA=2, shrinkB=4),
         zorder=8,
     )
+
+
+def add_frameless_note(
+    ax: plt.Axes,
+    x: float,
+    y: float,
+    text: str,
+    color: str = "#334155",
+    fontsize: float = 8.2,
+    ha: str = "left",
+    va: str = "top",
+) -> None:
+    """Place brief contextual equations or statistics directly in open axes whitespace without a box."""
+    if getattr(ax, "name", "") == "3d":
+        ax.text2D(
+            x, y, text,
+            transform=ax.transAxes,
+            fontsize=fontsize,
+            color=color,
+            ha=ha,
+            va=va,
+            zorder=8,
+        )
+    else:
+        ax.text(
+            x, y, text,
+            transform=ax.transAxes,
+            fontsize=fontsize,
+            color=color,
+            ha=ha,
+            va=va,
+            zorder=8,
+        )
+
+
+# ===========================================================================
+# QUANTITATIVE 3D PUBLICATION BUILDERS (Matte Surfaces, Strata & Pareto)
+# ===========================================================================
+def _style_3d_axes(ax, elev: float = 26, azim: float = -52) -> None:
+    """Apply quiet academic 3D pane, grid, spine, and tick styling."""
+    ax.view_init(elev=elev, azim=azim)
+    ax.set_facecolor("#FFFFFF")
+    pane_fc = (0.98, 0.985, 0.99, 0.65)
+    pane_ec = (0.84, 0.87, 0.90, 0.85)
+    for axis_obj in (ax.xaxis, ax.yaxis, ax.zaxis):
+        axis_obj.pane.fill = True
+        axis_obj.pane.set_facecolor(pane_fc)
+        axis_obj.pane.set_edgecolor(pane_ec)
+        axis_obj._axinfo["grid"]["color"] = (0.55, 0.60, 0.66, 0.25)
+        axis_obj._axinfo["grid"]["linewidth"] = 0.55
+        axis_obj._axinfo["grid"]["linestyle"] = "--"
+        axis_obj.line.set_color("#4A5568")
+        axis_obj.line.set_linewidth(0.85)
+        axis_obj.set_major_locator(MaxNLocator(nbins=5))
+    ax.tick_params(axis="x", labelsize=8.8, pad=1.5, colors="#2A323B")
+    ax.tick_params(axis="y", labelsize=8.8, pad=1.5, colors="#2A323B")
+    ax.tick_params(axis="z", labelsize=8.8, pad=3.0, colors="#2A323B")
+
+
+def plot_3d_surface_with_contours(
+    X: np.ndarray,
+    Y: np.ndarray,
+    Z: np.ndarray,
+    xlabel: str,
+    ylabel: str,
+    zlabel: str,
+    title: str = "(a) 3D Response Surface & Floor Contours",
+    opt_point: Optional[Tuple[float, float, float]] = None,
+    slice_panel: bool = True,
+    track: str = "A",
+    elev: float = 26,
+    azim: float = -52,
+    out_png: str = "fig_3d_surface.png",
+    editable_dir: Optional[str] = None,
+) -> Tuple[str, str]:
+    """Publication-grade 3D matte response surface with floor contour projection and optional 2D slices."""
+    pal = apply_mcm_style(track)
+    Xa = np.asarray(X, dtype=float)
+    Ya = np.asarray(Y, dtype=float)
+    Za = np.asarray(Z, dtype=float)
+    z_min = float(np.nanmin(Za))
+    z_max = float(np.nanmax(Za))
+    z_span = max(z_max - z_min, 1e-6)
+    z_floor = z_min - 0.34 * z_span
+    z_top = z_max + 0.14 * z_span
+
+    if opt_point is None:
+        flat_idx = int(np.nanargmax(Za))
+        ri, ci = np.unravel_index(flat_idx, Za.shape)
+        ox, oy, oz = float(Xa[ri, ci]), float(Ya[ri, ci]), float(Za[ri, ci])
+    else:
+        ox, oy, oz = float(opt_point[0]), float(opt_point[1]), float(opt_point[2])
+
+    cmap_name = pal["cmap_seq"] if pal["cmap_seq"] != "YlGn" else "mcm_teal_seq"
+
+    if slice_panel:
+        fig = plt.figure(figsize=(8.4, 3.95))
+        gs = GridSpec(1, 2, figure=fig, width_ratios=[1.28, 1.0], wspace=0.30)
+        ax1 = fig.add_subplot(gs[0], projection="3d")
+        ax2 = fig.add_subplot(gs[1])
+        cax_single = None
+    else:
+        fig = plt.figure(figsize=(6.5, 4.55))
+        ax1 = fig.add_axes([0.04, 0.14, 0.74, 0.76], projection="3d")
+        cax_single = fig.add_axes([0.85, 0.18, 0.026, 0.58])
+        ax2 = None
+
+    _style_3d_axes(ax1, elev=elev, azim=azim)
+    ax1.xaxis.set_major_locator(MaxNLocator(nbins=4))
+    ax1.yaxis.set_major_locator(MaxNLocator(nbins=4))
+    surf = ax1.plot_surface(
+        Xa, Ya, Za,
+        cmap=cmap_name,
+        rstride=1,
+        cstride=1,
+        alpha=0.90,
+        edgecolor="#334155",
+        linewidth=0.18,
+        antialiased=True,
+    )
+    ax1.contourf(Xa, Ya, Za, zdir="z", offset=z_floor, levels=12, cmap=cmap_name, alpha=0.68)
+    ax1.contour(Xa, Ya, Za, zdir="z", offset=z_floor, levels=6, colors="#334155", linewidths=0.45, alpha=0.52)
+
+    # Optimal point on surface + vertical dashed drop-line + floor ring + frameless note
+    ax1.plot([ox, ox], [oy, oy], [z_floor, oz], ls="--", color="#334155", lw=1.05, alpha=0.82, zorder=9)
+    ax1.scatter([ox], [oy], [z_floor], s=50, facecolors="none", edgecolors=pal["accent"], linewidths=1.2, depthshade=False, zorder=9)
+    ax1.scatter([ox], [oy], [oz], s=58, color=pal["accent"], edgecolors="#FFFFFF", linewidths=0.9, depthshade=False, zorder=10)
+    add_frameless_note(
+        ax1, 0.03, 0.96,
+        f"Optimum ({ox:.2g}, {oy:.2g}, {oz:.2g})",
+        color=pal["primary"], fontsize=8.8, ha="left", va="top",
+    )
+
+    ax1.set_xlabel(xlabel, labelpad=16, fontsize=9.3)
+    ax1.set_ylabel(ylabel, labelpad=16, fontsize=9.3)
+    ax1.set_zlabel(zlabel, labelpad=10, fontsize=9.3)
+    ax1.set_zlim(z_floor, z_top)
+    ax1.set_box_aspect((1.05, 1.0, 0.82))
+    ax1.set_title(title, color=pal["primary"], fontsize=10.5, pad=10)
+    if cax_single is not None:
+        cb_s = fig.colorbar(surf, cax=cax_single)
+        cb_s.set_label(zlabel, fontsize=9.1)
+        cb_s.ax.tick_params(labelsize=8.6)
+
+    if ax2 is not None:
+        ny = Ya.shape[0]
+        raw_idxs = [int(round(f * max(ny - 1, 0))) for f in (0.15, 0.40, 0.65, 0.88)]
+        slice_idxs: List[int] = []
+        for idx in raw_idxs:
+            if idx not in slice_idxs:
+                slice_idxs.append(idx)
+        line_styles = ["-", "--", "-.", ":"]
+        markers = ["o", "s", "^", "D"]
+        curve_colors = [pal["primary"], pal["secondary"], pal["accent"], pal["neutral"]]
+        y_short = ylabel.split("(")[0].strip()
+        if len(y_short) > 10:
+            y_short = "y"
+        for k, yi in enumerate(slice_idxs):
+            xv = Xa[yi, :]
+            zv = Za[yi, :]
+            yv = float(np.mean(Ya[yi, :]))
+            step = max(1, len(xv) // 6)
+            ax2.plot(
+                xv, zv,
+                ls=line_styles[k % len(line_styles)],
+                marker=markers[k % len(markers)],
+                markevery=step,
+                ms=4.3,
+                markerfacecolor="#FFFFFF",
+                markeredgewidth=1.15,
+                color=curve_colors[k % len(curve_colors)],
+                lw=1.75,
+                label=f"{y_short} = {yv:.2g}",
+            )
+        y_lo_2d = z_min - 0.08 * z_span
+        y_hi_2d = z_max + 0.40 * z_span
+        ax2.plot([ox, ox], [y_lo_2d, oz], ls=":", color=pal["neutral"], lw=1.0, alpha=0.72)
+        ax2.set_ylim(y_lo_2d, y_hi_2d)
+        ax2.set_xlabel(xlabel, fontsize=9.5)
+        ax2.set_ylabel(zlabel, fontsize=9.5)
+        ax2.set_title("(b) Cross-Section Profiles", color=pal["primary"], fontsize=10.5, pad=10)
+        ax2.legend(loc="upper center", ncol=2, fontsize=8.3, columnspacing=1.0, handlelength=2.1, framealpha=0.92)
+        fig.subplots_adjust(left=0.04, right=0.97, top=0.88, bottom=0.15)
+
+    return save_mcm_figure(fig, out_png, editable_dir=editable_dir)
+
+
+def plot_3d_segmented_layers(
+    X: np.ndarray,
+    Y: np.ndarray,
+    Z_layers: Sequence[np.ndarray],
+    layer_names: Sequence[str],
+    z_levels: Optional[Sequence[float]] = None,
+    inter_layer_links: Optional[Sequence[Tuple[Tuple[float, float, int], Tuple[float, float, int]]]] = None,
+    xlabel: str = "Spatial X",
+    ylabel: str = "Spatial Y",
+    zlabel: str = "System Layer",
+    cbar_label: str = "Intensity / Density",
+    title: str = "3D Segmented Multi-Layer Field",
+    track: str = "D",
+    elev: float = 24,
+    azim: float = -50,
+    out_png: str = "fig_3d_layers.png",
+    editable_dir: Optional[str] = None,
+) -> Tuple[str, str]:
+    """Stacked 3D stratified scalar-field planes with optional inter-layer coupling links."""
+    pal = apply_mcm_style(track)
+    Xa = np.asarray(X, dtype=float)
+    Ya = np.asarray(Y, dtype=float)
+    layers = [np.asarray(z, dtype=float) for z in Z_layers]
+    n_layers = len(layers)
+    z_lvls = [float(i) for i in range(n_layers)] if z_levels is None else [float(v) for v in z_levels]
+    cmap_name = pal["cmap_seq"] if pal["cmap_seq"] != "YlGn" else "mcm_teal_seq"
+
+    vmin = min(float(np.nanmin(z)) for z in layers)
+    vmax = max(float(np.nanmax(z)) for z in layers)
+    if vmax <= vmin:
+        vmax = vmin + 1.0
+    levels = np.linspace(vmin, vmax, 13)
+
+    x_min, x_max = float(np.nanmin(Xa)), float(np.nanmax(Xa))
+    y_min, y_max = float(np.nanmin(Ya)), float(np.nanmax(Ya))
+    z_lo_v, z_hi_v = min(z_lvls), max(z_lvls)
+    z_step = (z_hi_v - z_lo_v) / max(n_layers - 1, 1) if n_layers > 1 else 1.0
+    z_pad = 0.36 * max(z_step, 0.5)
+
+    fig = plt.figure(figsize=(6.8, 4.65))
+    ax = fig.add_axes([0.03, 0.09, 0.60, 0.79], projection="3d")
+    cax = fig.add_axes([0.78, 0.18, 0.025, 0.58])
+    _style_3d_axes(ax, elev=elev, azim=azim)
+
+    for k, (Zk, zk) in enumerate(zip(layers, z_lvls)):
+        ax.contourf(Xa, Ya, Zk, zdir="z", offset=zk, levels=levels, cmap=cmap_name, alpha=0.82, zorder=2 + k * 2)
+        ax.contour(Xa, Ya, Zk, zdir="z", offset=zk, levels=5, colors="#2B3640", linewidths=0.40, alpha=0.42, zorder=2 + k * 2)
+        px_b = [x_min, x_max, x_max, x_min, x_min]
+        py_b = [y_min, y_min, y_max, y_max, y_min]
+        pz_b = [zk] * 5
+        ax.plot(px_b, py_b, pz_b, color=pal["primary"], lw=1.15, alpha=0.88, zorder=3 + k * 2)
+
+    if inter_layer_links:
+        hub_pts: List[Tuple[float, float, float]] = []
+        for p0, p1 in inter_layer_links:
+            x0, y0, k0 = float(p0[0]), float(p0[1]), p0[2]
+            x1, y1, k1 = float(p1[0]), float(p1[1]), p1[2]
+            z0 = z_lvls[int(k0)] if (isinstance(k0, (int, np.integer)) and 0 <= int(k0) < n_layers) else float(k0)
+            z1 = z_lvls[int(k1)] if (isinstance(k1, (int, np.integer)) and 0 <= int(k1) < n_layers) else float(k1)
+            ax.plot([x0, x1], [y0, y1], [z0, z1], ls="--", color=pal["accent"], lw=1.45, alpha=0.92, zorder=20)
+            hub_pts.append((x0, y0, z0))
+            hub_pts.append((x1, y1, z1))
+        if hub_pts:
+            uniq_hubs = sorted(set((round(a, 5), round(b, 5), round(c, 5)) for a, b, c in hub_pts))
+            ax.scatter(
+                [p[0] for p in uniq_hubs],
+                [p[1] for p in uniq_hubs],
+                [p[2] for p in uniq_hubs],
+                s=44, color=pal["primary"], edgecolors="#FFFFFF", linewidths=0.85, depthshade=False, zorder=21,
+            )
+
+    ax.set_xlim(x_min, x_max)
+    ax.set_ylim(y_min, y_max)
+    ax.set_zlim(z_lo_v - z_pad, z_hi_v + z_pad)
+    ax.set_zticks(z_lvls)
+    ax.set_zticklabels([""] * n_layers)
+    ax.set_xlabel(xlabel, labelpad=13, fontsize=9.4)
+    ax.set_ylabel(ylabel, labelpad=13, fontsize=9.4)
+    ax.set_box_aspect((1.12, 1.0, 1.05))
+    ax.set_title(title, color=pal["primary"], fontsize=10.8, pad=10)
+
+    # Project rightmost 3D plate corner of each stratum to align frameless right-side layer names
+    fig.canvas.draw()
+    inv_fig = fig.transFigure.inverted()
+    corners_xy = [(x_min, y_min), (x_max, y_min), (x_max, y_max), (x_min, y_max)]
+    proj_right: List[Tuple[float, float]] = []
+    for zk in z_lvls:
+        best_fx, best_fy = -1.0, 0.5
+        for cx, cy in corners_xy:
+            x2, y2, _ = proj3d.proj_transform(cx, cy, zk, ax.get_proj())
+            disp = ax.transData.transform([x2, y2])
+            fx, fy = inv_fig.transform(disp)
+            if float(fx) > best_fx:
+                best_fx, best_fy = float(fx), float(fy)
+        proj_right.append((best_fx, best_fy))
+
+    label_x = min(max(max(p[0] for p in proj_right) + 0.022, 0.58), 0.64)
+    for k, name in enumerate(layer_names[:n_layers]):
+        _, fy = proj_right[k]
+        fig.text(
+            label_x, fy, str(name),
+            ha="left", va="center",
+            fontsize=9.1, fontweight="semibold", color=pal["primary"],
+        )
+    if zlabel:
+        top_fy = max(p[1] for p in proj_right)
+        fig.text(
+            label_x, min(0.91, top_fy + 0.075), zlabel,
+            ha="left", va="bottom",
+            fontsize=9.2, fontweight="bold", color="#334155",
+        )
+
+    sm = plt.cm.ScalarMappable(cmap=plt.get_cmap(cmap_name), norm=plt.Normalize(vmin=vmin, vmax=vmax))
+    sm.set_array([])
+    cb = fig.colorbar(sm, cax=cax)
+    cb.set_label(cbar_label, fontsize=9.2)
+    cb.ax.tick_params(labelsize=8.6)
+    return save_mcm_figure(fig, out_png, editable_dir=editable_dir)
+
+
+def plot_3d_pareto_with_projections(
+    x: np.ndarray,
+    y: np.ndarray,
+    z: np.ndarray,
+    opt_idx: int = 0,
+    labels: Tuple[str, str, str] = ("Objective 1", "Objective 2", "Objective 3"),
+    title: str = "3D Pareto Frontier with Orthogonal Projections",
+    track: str = "B",
+    elev: float = 25,
+    azim: float = -48,
+    out_png: str = "fig_3d_pareto.png",
+    editable_dir: Optional[str] = None,
+) -> Tuple[str, str]:
+    """3D Pareto frontier surface and scatter cloud with muted orthogonal wall projections."""
+    pal = apply_mcm_style(track)
+    xa = np.asarray(x, dtype=float)
+    ya = np.asarray(y, dtype=float)
+    za = np.asarray(z, dtype=float)
+    cmap_name = pal["cmap_seq"] if pal["cmap_seq"] != "YlGn" else "mcm_teal_seq"
+
+    dx = max(float(np.nanmax(xa) - np.nanmin(xa)), 1e-6)
+    dy = max(float(np.nanmax(ya) - np.nanmin(ya)), 1e-6)
+    dz = max(float(np.nanmax(za) - np.nanmin(za)), 1e-6)
+    x_lo, x_hi = float(np.nanmin(xa)) - 0.10 * dx, float(np.nanmax(xa)) + 0.10 * dx
+    y_lo, y_hi = float(np.nanmin(ya)) - 0.10 * dy, float(np.nanmax(ya)) + 0.10 * dy
+    z_lo, z_hi = float(np.nanmin(za)) - 0.14 * dz, float(np.nanmax(za)) + 0.12 * dz
+
+    fig = plt.figure(figsize=(6.5, 4.45))
+    ax = fig.add_axes([0.05, 0.09, 0.74, 0.79], projection="3d")
+    cax = fig.add_axes([0.84, 0.18, 0.028, 0.58])
+    _style_3d_axes(ax, elev=elev, azim=azim)
+
+    # Muted orthogonal wall projections: floor (x, y, z_lo), back-left (x_lo, y, z), back-right (x, y_hi, z)
+    ax.scatter(xa, ya, np.full_like(za, z_lo), s=18, color="#8C99A6", alpha=0.44, edgecolors="none", depthshade=False, zorder=1)
+    ax.scatter(np.full_like(xa, x_lo), ya, za, s=18, color="#8C99A6", alpha=0.40, edgecolors="none", depthshade=False, zorder=1)
+    ax.scatter(xa, np.full_like(ya, y_hi), za, s=18, color="#8C99A6", alpha=0.40, edgecolors="none", depthshade=False, zorder=1)
+
+    if len(xa) >= 6:
+        try:
+            ax.plot_trisurf(
+                xa, ya, za,
+                cmap=cmap_name,
+                alpha=0.32,
+                edgecolor="#475569",
+                linewidth=0.22,
+                antialiased=True,
+                zorder=3,
+            )
+        except Exception:
+            pass
+
+    oi = int(np.clip(opt_idx, 0, len(xa) - 1))
+    ox, oy, oz = float(xa[oi]), float(ya[oi]), float(za[oi])
+    other_mask = np.ones(len(xa), dtype=bool)
+    other_mask[oi] = False
+    z_norm = plt.Normalize(vmin=float(np.nanmin(za)), vmax=float(np.nanmax(za)))
+    sc = ax.scatter(
+        xa[other_mask], ya[other_mask], za[other_mask],
+        c=za[other_mask],
+        cmap=cmap_name,
+        norm=z_norm,
+        s=42,
+        alpha=0.92,
+        edgecolors="#FFFFFF",
+        linewidths=0.55,
+        depthshade=False,
+        zorder=6,
+    )
+
+    ax.plot([ox, ox], [oy, oy], [z_lo, oz], ls="--", color="#334155", lw=1.1, alpha=0.85, zorder=8)
+    ax.scatter([ox], [oy], [z_lo], s=52, facecolors="none", edgecolors=pal["warm"], linewidths=1.2, depthshade=False, zorder=8)
+    ax.scatter([ox], [oy], [oz], s=175, marker="*", color=pal["warm"], edgecolors="#1A2228", linewidths=0.85, depthshade=False, zorder=12)
+    add_frameless_note(
+        ax, 0.03, 0.96,
+        f"Knee Optimum ({ox:.2g}, {oy:.2g}, {oz:.2g})",
+        color=pal["primary"], fontsize=8.8, ha="left", va="top",
+    )
+
+    ax.set_xlim(x_lo, x_hi)
+    ax.set_ylim(y_lo, y_hi)
+    ax.set_zlim(z_lo, z_hi)
+    ax.set_xlabel(labels[0], labelpad=13, fontsize=9.4)
+    ax.set_ylabel(labels[1], labelpad=13, fontsize=9.4)
+    ax.set_zlabel(labels[2], labelpad=9, fontsize=9.4)
+    ax.set_box_aspect((1.05, 1.0, 0.88))
+    ax.set_title(title, color=pal["primary"], fontsize=10.6, pad=10)
+
+    cb = fig.colorbar(sc, cax=cax)
+    cb.set_label(labels[2], fontsize=9.1)
+    cb.ax.tick_params(labelsize=8.6)
+    return save_mcm_figure(fig, out_png, editable_dir=editable_dir)
 
 
 def label_bars_clear(

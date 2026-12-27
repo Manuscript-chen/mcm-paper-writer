@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="520" viewBox="0 0 960 520">
+<rect width="960" height="520" fill="#FFFFFF"/>
+<defs>
+<marker id="arrow_primary" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#141D26"/></marker>
+<marker id="arrow_accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#7E4A3E"/></marker>
+<marker id="arrow_normal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#374754"/></marker>
+<marker id="arrow_substep" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#5C6B78"/></marker>
+<marker id="arrow_feedback" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#74828E"/></marker>
+</defs>
+<circle cx="796.0" cy="206.0" r="104.0" fill="none" stroke="#6B7C8C" stroke-width="1.2" stroke-dasharray="5,4" data-role="graphic"/>
+<g id="chev_1" data-kind="chevron"><polygon points="16.0,14.0 306.0,14.0 320.0,31.0 306.0,48.0 16.0,48.0" fill="#1D3557" stroke="#1D3557" stroke-width="1.3" data-role="banner"/></g>
+<g id="chev_2" data-kind="chevron"><polygon points="316.0,14.0 628.0,14.0 642.0,31.0 628.0,48.0 316.0,48.0 330.0,31.0" fill="#1D3557" stroke="#1D3557" stroke-width="1.3" data-role="banner"/></g>
+<g id="chev_3" data-kind="chevron"><polygon points="638.0,14.0 930.0,14.0 944.0,31.0 930.0,48.0 638.0,48.0 652.0,31.0" fill="#457B9D" stroke="#1D3557" stroke-width="1.3" data-role="banner"/></g>
+<g id="ell_4" data-kind="ellipse"><ellipse cx="154.0" cy="102.0" rx="94.0" ry="34.0" fill="#FFFFFF" stroke="#1D3557" stroke-width="1.5"/></g>
+<g id="cyl_5" data-kind="cylinder">
+<path d="M 64.0,176.5 L 64.0,237.5 A 90.0,10.5 0 0,0 244.0,237.5 L 244.0,176.5 Z" fill="#EAEFF3" stroke="#4A5560" stroke-width="1.5"/>
+<ellipse cx="154.0" cy="176.5" rx="90.0" ry="10.5" fill="#F3F6F8" stroke="#4A5560" stroke-width="1.5"/>
+</g>
+<g id="para_6" data-kind="parallelogram"><polygon points="74.0,294.0 250.0,294.0 234.0,368.0 58.0,368.0" fill="#FFFFFF" stroke="#1D3557" stroke-width="1.5"/></g>
+<g id="hex_8" data-kind="hexagon"><polygon points="402.6,160.0 541.4,160.0 574.0,206.0 541.4,252.0 402.6,252.0 370.0,206.0" fill="#DCE6F2" stroke="#1D3557" stroke-width="2.2"/></g>
+<g id="diam_9" data-kind="diamond"><polygon points="472.0,298.1 595.8,360.0 472.0,421.9 348.2,360.0" fill="#E2EFF5" stroke="#457B9D" stroke-width="1.5"/></g>
+<g id="hex_10" data-kind="hexagon"><polygon points="758.0,167.0 834.0,167.0 851.9,206.0 834.0,245.0 758.0,245.0 740.1,206.0" fill="#DCE6F2" stroke="#1D3557" stroke-width="2.2"/></g>
+<g id="ell_11" data-kind="ellipse"><ellipse cx="796.0" cy="102.0" rx="56.0" ry="43.0" fill="#FFFFFF" stroke="#1D3557" stroke-width="1.5"/></g>
+<g id="hex_12" data-kind="hexagon"><polygon points="849.3,224.1 922.8,224.1 940.1,258.0 922.8,291.9 849.3,291.9 832.1,258.0" fill="#E2EFF5" stroke="#457B9D" stroke-width="1.5"/></g>
+<circle cx="705.9" cy="258.0" r="46.9" fill="#EAEFF3" stroke="#4A5560" stroke-width="1.5"/>
+<g id="stad_14" data-kind="stadium"><path d="M 683.0,428.0 L 901.0,428.0 A 35.0,35.0 0 0,1 901.0,498.0 L 683.0,498.0 A 35.0,35.0 0 0,1 683.0,428.0 Z" fill="#E2EFF5" stroke="#457B9D" stroke-width="1.5"/></g>
+<line x1="136.9" y1="410.1" x2="154.0" y2="368.0" stroke="#64748B" stroke-width="1.0" data-role="leader"/><circle cx="154.0" cy="368.0" r="2.5" fill="#64748B" data-role="graphic"/>
+<path d="M 796.0,167.0 L 796.0,145.0" fill="none" stroke="#374754" stroke-width="1.9" marker-end="url(#arrow_normal)"/>
+<path d="M 840.2,231.5 L 844.4,233.9" fill="none" stroke="#374754" stroke-width="1.9" marker-end="url(#arrow_normal)"/>
+<path d="M 751.8,231.5 L 746.6,234.5" fill="none" stroke="#374754" stroke-width="1.9" marker-end="url(#arrow_normal)"/>
+<path d="M 154.0,136.0 L 154.0,166.0" fill="none" stroke="#374754" stroke-width="1.9" marker-end="url(#arrow_normal)"/>
+<path d="M 154.0,248.0 L 154.0,294.0" fill="none" stroke="#5C6B78" stroke-width="1.5" marker-end="url(#arrow_substep)"/>
+<path d="M 244.0,207.0 L 370.0,206.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
+<path d="M 242.0,331.0 L 348.2,331.0 L 348.2,360.0" fill="none" stroke="#374754" stroke-width="1.9" marker-end="url(#arrow_normal)"/>
+<path d="M 472.0,252.0 L 472.0,298.1" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
+<path d="M 376.2,346.0 Q 336.0,276.0 384.2,226.0" fill="none" stroke="#74828E" stroke-width="1.4" stroke-dasharray="5,4" marker-end="url(#arrow_feedback)"/>
+<path d="M 574.0,206.0 L 740.1,206.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
+<path d="M 595.8,360.0 L 648.0,360.0 L 648.0,463.0" fill="none" stroke="#7E4A3E" stroke-width="2.5" marker-end="url(#arrow_accent)"/>
+<text x="164.8" y="36.7" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.8" font-weight="700" fill="#FFFFFF" data-role="node">Stage I: Ingest &amp; Gate</text>
+<text x="480.7" y="36.7" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.8" font-weight="700" fill="#FFFFFF" data-role="node">Stage II: Core &amp; Convergence</text>
+<text x="792.7" y="36.7" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.8" font-weight="700" fill="#FFFFFF" data-role="node">Stage III: Coupled Hub &amp; Brief</text>
+<text x="154.0" y="97.6" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="700" fill="#141C24" data-role="node">External Forcing</text>
+<text x="154.0" y="117.2" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Trigger u(t)</text>
+<text x="154.0" y="209.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="700" fill="#141C24" data-role="node">Observational</text>
+<text x="154.0" y="229.0" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Archive DB</text>
+<text x="154.0" y="326.6" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="700" fill="#141C24" data-role="node">Feature Scaling</text>
+<text x="154.0" y="346.2" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Tensor Pipeline</text>
+<g id="note_7" data-kind="callout_note">
+<text x="26.0" y="429.6" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="15.8" font-weight="700" fill="#3A4652" data-role="callout">Data Hygiene: zero missing</text>
+<text x="26.0" y="449.2" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="15.8" font-weight="400" fill="#3A4652" data-role="callout">stamps, SI unit normalized</text>
+</g>
+<text x="472.0" y="201.6" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="700" fill="#141C24" data-role="node">Coupled Solver</text>
+<text x="472.0" y="221.2" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Operator L(u) = f</text>
+<text x="472.0" y="355.6" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="700" fill="#141C24" data-role="node">CFL &lt; 1?</text>
+<text x="472.0" y="375.2" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Converged</text>
+<text x="796.0" y="201.6" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="700" fill="#141C24" data-role="node">Policy</text>
+<text x="796.0" y="221.2" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Coupler</text>
+<text x="796.0" y="97.6" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="700" fill="#141C24" data-role="node">Flux</text>
+<text x="796.0" y="117.2" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Cap</text>
+<text x="886.1" y="253.6" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="700" fill="#141C24" data-role="node">Risk</text>
+<text x="886.1" y="273.2" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Bound</text>
+<text x="705.9" y="253.6" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="700" fill="#141C24" data-role="node">Cost</text>
+<text x="705.9" y="273.2" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Floor</text>
+<text x="792.0" y="458.5" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.0" font-weight="700" fill="#141C24" data-role="node">Executive Decision Brief</text>
+<text x="792.0" y="478.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Verified Control Schedule</text>
+<text x="304.9" y="274.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15.8" font-weight="700" fill="#74828E" stroke="#FFFFFF" stroke-width="4.2" paint-order="stroke" data-role="arrow-label">Refine dt</text>
+<text x="597.9" y="350.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15.8" font-weight="700" fill="#7E4A3E" stroke="#FFFFFF" stroke-width="3.6" paint-order="stroke" data-role="arrow-label">Pass</text>
+</svg>

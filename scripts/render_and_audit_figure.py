@@ -74,6 +74,253 @@ def _dist_pt_to_circle_border(px: float, py: float, cx: float, cy: float, r: flo
     return abs(math.hypot(px - cx, py - cy) - r)
 
 
+def _dist_pt_to_segment(px: float, py: float, x1: float, y1: float, x2: float, y2: float) -> float:
+    dx, dy = x2 - x1, y2 - y1
+    seg_sq = dx * dx + dy * dy
+    if seg_sq < 1e-9:
+        return math.hypot(px - x1, py - y1)
+    t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / seg_sq))
+    return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+
+
+def _point_in_polygon(px: float, py: float, pts: List[Tuple[float, float]]) -> bool:
+    inside = False
+    n = len(pts)
+    if n < 3:
+        return False
+    j = n - 1
+    for i in range(n):
+        xi, yi = pts[i]
+        xj, yj = pts[j]
+        if ((yi > py) != (yj > py)) and (px < (xj - xi) * (py - yi) / ((yj - yi) or 1e-12) + xi):
+            inside = not inside
+        j = i
+    return inside
+
+
+def _dist_pt_to_polygon_border(px: float, py: float, pts: List[Tuple[float, float]]) -> float:
+    if len(pts) < 2:
+        return 9999.0
+    best = 9999.0
+    n = len(pts)
+    for i in range(n):
+        ax, ay = pts[i]
+        bx, by = pts[(i + 1) % n]
+        d = _dist_pt_to_segment(px, py, ax, ay, bx, by)
+        if d < best:
+            best = d
+    return best
+
+
+def _dist_pt_to_ellipse_border(px: float, py: float, cx: float, cy: float, rx: float, ry: float) -> float:
+    if rx <= 1e-6 or ry <= 1e-6:
+        return math.hypot(px - cx, py - cy)
+    samples = 64
+    step = (2.0 * math.pi) / samples
+    best_a = 0.0
+    best_d = 9999.0
+    for k in range(samples):
+        ang = k * step
+        d = math.hypot(px - (cx + rx * math.cos(ang)), py - (cy + ry * math.sin(ang)))
+        if d < best_d:
+            best_d = d
+            best_a = ang
+    lo, hi = best_a - step, best_a + step
+    for _ in range(10):
+        m1 = lo + (hi - lo) / 3.0
+        m2 = hi - (hi - lo) / 3.0
+        d1 = math.hypot(px - (cx + rx * math.cos(m1)), py - (cy + ry * math.sin(m1)))
+        d2 = math.hypot(px - (cx + rx * math.cos(m2)), py - (cy + ry * math.sin(m2)))
+        if d1 < d2:
+            hi = m2
+            best_d = min(best_d, d1)
+        else:
+            lo = m1
+            best_d = min(best_d, d2)
+    return best_d
+
+
+def _dist_pt_to_stadium_border(px: float, py: float, x: float, y: float, w: float, h: float) -> float:
+    r = min(w / 2.0, h / 2.0)
+    cy = y + h / 2.0
+    return abs(_dist_pt_to_segment(px, py, x + r, cy, x + w - r, cy) - r)
+
+
+def _parse_polygon_pts(points_str: str) -> List[Tuple[float, float]]:
+    nums = [float(v) for v in re.findall(r"[-+]?\d*\.?\d+", points_str or "")]
+    return [(nums[i], nums[i + 1]) for i in range(0, len(nums) - 1, 2)]
+
+
+def _parse_closed_path_bbox(d_str: str) -> Optional[Tuple[float, float, float, float]]:
+    """Compute exact bounding box for closed SVG shape paths (M/L/H/V/A/Q/C/Z), including semicircular arcs."""
+    tokens = re.findall(r"[A-Za-z]|[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", d_str or "")
+    xs: List[float] = []
+    ys: List[float] = []
+    cx = cy = 0.0
+    i = 0
+    cmd = ""
+    while i < len(tokens):
+        if tokens[i].isalpha():
+            cmd = tokens[i]
+            i += 1
+            if cmd in ("Z", "z"):
+                continue
+        if cmd in ("M", "L", "T") and i + 1 < len(tokens):
+            cx, cy = float(tokens[i]), float(tokens[i + 1])
+            xs.append(cx); ys.append(cy)
+            i += 2
+            if cmd == "M":
+                cmd = "L"
+        elif cmd == "H" and i < len(tokens):
+            cx = float(tokens[i])
+            xs.append(cx); ys.append(cy)
+            i += 1
+        elif cmd == "V" and i < len(tokens):
+            cy = float(tokens[i])
+            xs.append(cx); ys.append(cy)
+            i += 1
+        elif cmd == "Q" and i + 3 < len(tokens):
+            qx, qy, nx, ny = float(tokens[i]), float(tokens[i + 1]), float(tokens[i + 2]), float(tokens[i + 3])
+            xs.extend([qx, nx]); ys.extend([qy, ny])
+            cx, cy = nx, ny
+            i += 4
+        elif cmd == "C" and i + 5 < len(tokens):
+            vals = [float(tokens[i + k]) for k in range(6)]
+            xs.extend([vals[0], vals[2], vals[4]]); ys.extend([vals[1], vals[3], vals[5]])
+            cx, cy = vals[4], vals[5]
+            i += 6
+        elif cmd == "A" and i + 6 < len(tokens):
+            rx = abs(float(tokens[i]))
+            ry = abs(float(tokens[i + 1]))
+            sweep = int(float(tokens[i + 4]))
+            nx, ny = float(tokens[i + 5]), float(tokens[i + 6])
+            if abs(cx - nx) < 1.0:
+                sign = (1.0 if ny > cy else -1.0) * (1.0 if sweep == 1 else -1.0)
+                xs.append(cx + sign * rx)
+                ys.append(0.5 * (cy + ny))
+            elif abs(cy - ny) < 1.0:
+                sign = (1.0 if nx > cx else -1.0) * (-1.0 if sweep == 1 else 1.0)
+                xs.append(0.5 * (cx + nx))
+                ys.append(cy + sign * ry)
+            xs.append(nx); ys.append(ny)
+            cx, cy = nx, ny
+            i += 7
+        else:
+            i += 1
+    if not xs or not ys:
+        return None
+    min_x, max_x = min(xs), max(xs)
+    min_y, max_y = min(ys), max(ys)
+    return (min_x, min_y, max_x - min_x, max_y - min_y)
+
+
+def _is_loud_red_hex(color: str) -> bool:
+    c = (color or "").strip().lower()
+    if not re.match(r"^#[0-9a-f]{6}$", c):
+        return False
+    r, g, b = int(c[1:3], 16) / 255.0, int(c[3:5], 16) / 255.0, int(c[5:7], 16) / 255.0
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    is_red_hue = (h <= 0.06) or (h >= 0.94)
+    return is_red_hue and s > 0.45 and v > 0.55
+
+
+def audit_svg_diagnostics(svg_content: str) -> Dict[str, object]:
+    """Compute soft geometry-diversity and palette-restraint diagnostics (never breaks clean figures)."""
+    if "matplotlib" in svg_content[:1500].lower():
+        return {}
+    root = ET.fromstring(svg_content)
+    vb = root.attrib.get("viewBox", "")
+    if vb:
+        _, _, vw, vh = [float(x) for x in vb.split()]
+    else:
+        vw = float(re.sub(r"[^0-9.]", "", root.attrib.get("width", "1000")))
+        vh = float(re.sub(r"[^0-9.]", "", root.attrib.get("height", "500")))
+
+    shape_kinds: set = set()
+    func_count = 0
+    loud_red_boxes = 0
+
+    def _walk_diag(elem, in_graphic: bool = False, parent_kind: str = "") -> None:
+        nonlocal func_count, loud_red_boxes
+        tag = elem.tag.split("}")[-1]
+        if tag == "defs":
+            return
+        is_graphic = in_graphic or (elem.attrib.get("data-role") in ("graphic", "leader", "axis"))
+        dkind = elem.attrib.get("data-kind", parent_kind)
+        if tag == "g" and not is_graphic:
+            if dkind in ("cylinder", "stadium", "diamond", "hexagon", "parallelogram", "ellipse",
+                         "iso_slab", "iso_prism", "chevron", "data_stack", "micro", "icon"):
+                shape_kinds.add(dkind)
+                if dkind not in ("chevron", "iso_prism"):
+                    func_count += 1
+        elif not is_graphic:
+            fill_val = elem.attrib.get("fill", "none").strip()
+            if tag == "rect":
+                try:
+                    w = float(elem.attrib.get("width", "0"))
+                    h = float(elem.attrib.get("height", "0"))
+                    is_bg = (w >= vw * 0.96 and h >= vh * 0.96)
+                    if not is_bg and dkind not in ("zone", "banner", "data_stack", "micro", "callout_note"):
+                        if w >= 36.0 and h >= 24.0 and elem.attrib.get("data-role", "") not in ("legend", "banner"):
+                            shape_kinds.add("rect")
+                            func_count += 1
+                            if _is_loud_red_hex(fill_val) and (w * h >= 1200.0):
+                                loud_red_boxes += 1
+                except ValueError:
+                    pass
+            elif tag == "circle":
+                try:
+                    r = float(elem.attrib.get("r", "0"))
+                    if r >= 12.0 and dkind not in ("icon", "callout_note"):
+                        shape_kinds.add("circle")
+                        func_count += 1
+                        if _is_loud_red_hex(fill_val):
+                            loud_red_boxes += 1
+                except ValueError:
+                    pass
+            elif tag == "ellipse":
+                try:
+                    rx = float(elem.attrib.get("rx", "0"))
+                    ry = float(elem.attrib.get("ry", "0"))
+                    if rx >= 18.0 and ry >= 12.0 and dkind not in ("cylinder", "callout_note"):
+                        shape_kinds.add("ellipse")
+                        if dkind != "ellipse":
+                            func_count += 1
+                        if _is_loud_red_hex(fill_val):
+                            loud_red_boxes += 1
+                except ValueError:
+                    pass
+            elif tag == "polygon":
+                if dkind not in ("zone", "banner", "chevron", "iso_side", "iso_slab", "iso_prism",
+                                 "diamond", "hexagon", "parallelogram", "callout_note"):
+                    pts = _parse_polygon_pts(elem.attrib.get("points", ""))
+                    if len(pts) == 6:
+                        shape_kinds.add("hexagon")
+                        func_count += 1
+                    elif len(pts) == 4:
+                        xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+                        if (max(xs) - min(xs)) >= 36.0 and (max(ys) - min(ys)) >= 24.0:
+                            shape_kinds.add("polygon")
+                            func_count += 1
+                if dkind not in ("zone", "banner", "chevron", "iso_side") and _is_loud_red_hex(fill_val):
+                    loud_red_boxes += 1
+        for ch in elem:
+            _walk_diag(ch, is_graphic, dkind)
+
+    _walk_diag(root)
+    diag_warnings: List[str] = []
+    if func_count >= 5 and len(shape_kinds) <= 1:
+        diag_warnings.append("geometry_monotony: all functional nodes use a single shape kind; consider semantic variety")
+    if loud_red_boxes >= 2:
+        diag_warnings.append(f"loud_red_boxes: {loud_red_boxes} routine shapes use saturated red fill")
+    return {
+        "shape_kinds": sorted(shape_kinds),
+        "shape_diversity_count": len(shape_kinds),
+        "loud_red_boxes": loud_red_boxes,
+        "diagnostic_warnings": diag_warnings,
+    }
+
+
 def audit_svg_font_floor_fast(svg_path: str, print_cm: float = 15.8, min_print_pt: float = 7.0) -> Tuple[float, Optional[str]]:
     """Fast XML check verifying every non-empty <text> outside <defs> meets min_print_pt at print_cm."""
     raw = open(svg_path, encoding="utf-8", errors="ignore").read()
@@ -153,7 +400,8 @@ def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_w
                 defined_markers.add(mid)
     seen_undef_markers = set()
     dashed_count = 0
-    shapes = []           # (kind, x, y, w, h, cx, cy, r)
+    stadium_rect_count = 0
+    shapes = []           # (kind, x, y, w, h, cx, cy, r, extra)
     zones = []            # (x, y, w, h)
     func_nodes = []       # (id_or_label, x, y, w, h)
     icon_nodes = []       # (id_or_label, cx, cy, r)
@@ -165,11 +413,14 @@ def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_w
         pts = [(nums[i], nums[i + 1]) for i in range(0, len(nums) - 1, 2)]
         return pts, is_curved
 
-    def walk(elem, in_graphic=False, parent_kind=""):
-        nonlocal dashed_count
+    def walk(elem, in_graphic=False, parent_kind="", parent_id=""):
+        nonlocal dashed_count, stadium_rect_count
         tag = elem.tag.split("}")[-1]
+        if tag == "defs":
+            return
         is_graphic = in_graphic or (elem.attrib.get("data-role") == "graphic")
         dkind = elem.attrib.get("data-kind", parent_kind)
+        gid = elem.attrib.get("id", parent_id)
 
         # Tier-1 check: every marker-end / marker-start / marker-mid url(#id) must resolve in <defs>
         for m_attr in ("marker-end", "marker-start", "marker-mid"):
@@ -192,9 +443,35 @@ def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_w
             try:
                 wcx = float(elem.attrib.get("data-cx", "0"))
                 wcy = float(elem.attrib.get("data-cy", "0"))
-                shapes.append(("circle", wcx, wcy, 0.0, 0.0, wcx, wcy, 0.0))
+                shapes.append(("circle", wcx, wcy, 0.0, 0.0, wcx, wcy, 0.0, None))
             except ValueError:
                 pass
+        elif tag == "g" and dkind == "cylinder" and not is_graphic:
+            # Compute unified cylinder bounding box from body <path> and top-cap <ellipse>
+            min_x = min_y = 1e9
+            max_x = max_y = -1e9
+            for ch in elem:
+                ctag = ch.tag.split("}")[-1]
+                if ctag == "path":
+                    bb = _parse_closed_path_bbox(ch.attrib.get("d", ""))
+                    if bb:
+                        min_x = min(min_x, bb[0]); min_y = min(min_y, bb[1])
+                        max_x = max(max_x, bb[0] + bb[2]); max_y = max(max_y, bb[1] + bb[3])
+                elif ctag == "ellipse":
+                    try:
+                        ecx = float(ch.attrib.get("cx", "0"))
+                        ecy = float(ch.attrib.get("cy", "0"))
+                        erx = float(ch.attrib.get("rx", "0"))
+                        ery = float(ch.attrib.get("ry", "0"))
+                        min_x = min(min_x, ecx - erx); min_y = min(min_y, ecy - ery)
+                        max_x = max(max_x, ecx + erx); max_y = max(max_y, ecy + ery)
+                    except ValueError:
+                        pass
+            if max_x > min_x and max_y > min_y:
+                bw, bh = max_x - min_x, max_y - min_y
+                shapes.append(("rect", min_x, min_y, bw, bh, min_x + bw / 2.0, min_y + bh / 2.0, 0.0, None))
+                if bw >= 36.0 and bh >= 24.0:
+                    func_nodes.append((gid or f"cyl@{int(min_x)},{int(min_y)}", min_x, min_y, bw, bh))
         elif tag == "rect" and not is_graphic:
             try:
                 x = float(elem.attrib.get("x", "0"))
@@ -205,14 +482,19 @@ def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_w
                 fill_val = elem.attrib.get("fill", "none").strip().lower()
                 is_bg = (w >= vw * 0.96 and h >= vh * 0.96)
                 if not is_bg:
-                    shapes.append(("rect", x, y, w, h, x + w / 2, y + h / 2, 0.0))
+                    shapes.append(("rect", x, y, w, h, x + w / 2, y + h / 2, 0.0, None))
                     if dkind == "zone":
                         zones.append((x, y, w, h))
-                    elif dkind in ("node", "data_stack", "micro", ""):
+                    elif dkind in ("node", "data_stack", "micro", "stadium", ""):
                         if w >= 40 and h >= 28 and elem.attrib.get("data-role", "") not in ("legend", "banner"):
-                            func_nodes.append((elem.attrib.get("id", f"rect@{int(x)},{int(y)}"), x, y, w, h))
+                            func_nodes.append((elem.attrib.get("id", gid or f"rect@{int(x)},{int(y)}"), x, y, w, h))
                     if rx >= 10.0 and h <= 56.0:
-                        issues["pill_boxes"].append(f"rect(rx={rx:g}, h={h:g})")
+                        if dkind == "stadium":
+                            stadium_rect_count += 1
+                            if stadium_rect_count > 2:
+                                issues["pill_boxes"].append(f"rect(rx={rx:g}, h={h:g})")
+                        else:
+                            issues["pill_boxes"].append(f"rect(rx={rx:g}, h={h:g})")
                     if elem.attrib.get("stroke-dasharray", "").strip():
                         dashed_count += 1
                     # 4-side decorative thick accent strip check (left, right, top, bottom)
@@ -227,15 +509,45 @@ def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_w
                 cy = float(elem.attrib.get("cy", "0"))
                 r = float(elem.attrib.get("r", "0"))
                 if r >= 3.0:
-                    shapes.append(("circle", cx - r, cy - r, 2 * r, 2 * r, cx, cy, r))
-                if r >= 10.0:
+                    shapes.append(("circle", cx - r, cy - r, 2 * r, 2 * r, cx, cy, r, None))
+                if r >= 10.0 and dkind != "callout_note":
                     if dkind == "icon":
-                        icon_nodes.append((elem.attrib.get("id", f"icon@{int(cx)},{int(cy)}"), cx, cy, r))
+                        icon_nodes.append((elem.attrib.get("id", gid or f"icon@{int(cx)},{int(cy)}"), cx, cy, r))
                     if dkind in ("circle", "icon", ""):
-                        func_nodes.append((elem.attrib.get("id", f"circ@{int(cx)},{int(cy)}"), cx - r, cy - r, 2 * r, 2 * r))
+                        func_nodes.append((elem.attrib.get("id", gid or f"circ@{int(cx)},{int(cy)}"), cx - r, cy - r, 2 * r, 2 * r))
             except ValueError:
                 pass
-        elif tag == "path" and elem.attrib.get("marker-end") and elem.attrib.get("data-role") != "axis":
+        elif tag == "ellipse" and not is_graphic:
+            try:
+                cx = float(elem.attrib.get("cx", "0"))
+                cy = float(elem.attrib.get("cy", "0"))
+                rx = float(elem.attrib.get("rx", "0"))
+                ry = float(elem.attrib.get("ry", "0"))
+                if rx >= 3.0 and ry >= 3.0:
+                    shapes.append(("ellipse", cx - rx, cy - ry, 2 * rx, 2 * ry, cx, cy, 0.0, (rx, ry)))
+                if (rx >= 18.0 and ry >= 12.0
+                        and dkind not in ("zone", "banner", "iso_side", "cylinder", "callout_note")
+                        and elem.attrib.get("data-role", "") not in ("legend", "banner", "graphic")):
+                    func_nodes.append((elem.attrib.get("id", gid or f"ell@{int(cx)},{int(cy)}"), cx - rx, cy - ry, 2 * rx, 2 * ry))
+            except ValueError:
+                pass
+        elif tag == "polygon" and not is_graphic:
+            pts = _parse_polygon_pts(elem.attrib.get("points", ""))
+            if len(pts) >= 3:
+                xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+                bx, by = min(xs), min(ys)
+                bw, bh = max(xs) - bx, max(ys) - by
+                poly_role = elem.attrib.get("data-role", "")
+                poly_dk = elem.attrib.get("data-kind", dkind)
+                if poly_dk in ("iso_slab", "iso_prism") and poly_dk != "iso_side" and poly_role == "iso_top":
+                    shapes.append(("iso_surface", bx, by, bw, bh, bx + bw / 2.0, by + bh / 2.0, 0.0, pts))
+                else:
+                    shapes.append(("polygon", bx, by, bw, bh, bx + bw / 2.0, by + bh / 2.0, 0.0, pts))
+                if (bw >= 36.0 and bh >= 24.0
+                        and poly_dk not in ("zone", "banner", "chevron", "iso_side", "iso_prism", "callout_note")
+                        and poly_role not in ("legend", "banner", "graphic")):
+                    func_nodes.append((elem.attrib.get("id", gid or f"poly@{int(bx)},{int(by)}"), bx, by, bw, bh))
+        elif tag == "path" and elem.attrib.get("marker-end") and elem.attrib.get("data-role") not in ("axis", "leader"):
             d_str = elem.attrib.get("d", "")
             pts, is_curved = _parse_path_pts(d_str)
             is_dash = bool(elem.attrib.get("stroke-dasharray", "").strip())
@@ -249,7 +561,17 @@ def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_w
                             ang = math.degrees(math.atan2(dy, dx))
                             if (1.5 < ang < 18.0) or (72.0 < ang < 88.5):
                                 issues["tilted_arrows"].append(f"angle={ang:.1f}deg ({int(a[0])},{int(a[1])}->{int(b[0])},{int(b[1])})")
-        elif tag == "line" and elem.attrib.get("marker-end") and elem.attrib.get("data-role") != "axis":
+        elif tag == "path" and not is_graphic and not elem.attrib.get("marker-end") and dkind in ("stadium", "cylinder"):
+            bb = _parse_closed_path_bbox(elem.attrib.get("d", ""))
+            if bb:
+                bx, by, bw, bh = bb
+                if dkind == "stadium":
+                    shapes.append(("stadium", bx, by, bw, bh, bx + bw / 2.0, by + bh / 2.0, 0.0, None))
+                    if bw >= 36.0 and bh >= 24.0:
+                        func_nodes.append((elem.attrib.get("id", gid or f"stad@{int(bx)},{int(by)}"), bx, by, bw, bh))
+                else:
+                    shapes.append(("rect", bx, by, bw, bh, bx + bw / 2.0, by + bh / 2.0, 0.0, None))
+        elif tag == "line" and elem.attrib.get("marker-end") and elem.attrib.get("data-role") not in ("axis", "leader"):
             try:
                 p1 = (float(elem.attrib.get("x1", "0")), float(elem.attrib.get("y1", "0")))
                 p2 = (float(elem.attrib.get("x2", "0")), float(elem.attrib.get("y2", "0")))
@@ -279,19 +601,31 @@ def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_w
                 ):
                     issues["raw_ascii_math"].append(f"'{txt[:36]}'")
         for ch in elem:
-            walk(ch, is_graphic, dkind)
+            walk(ch, is_graphic, dkind, gid)
 
     walk(root)
     if dashed_count > 6:
         issues["dashed_excess"].append(f"{dashed_count} dashed boxes (>6)")
 
-    # Endpoint attachment check: each arrow start/end must land near a shape border (stricter 16px on arrowheads)
+    # Endpoint attachment check: each arrow start/end must land near a shape border (or on an iso_surface)
     if shapes and arrows:
         for p1, p2, _, _, _ in arrows:
             for tag_pt, pt, lim in (("start", p1, 22.0), ("end", p2, 16.0)):
                 best_d = 9999.0
-                for sk, x, y, w, h, cx, cy, r in shapes:
-                    d = _dist_pt_to_circle_border(pt[0], pt[1], cx, cy, r) if sk == "circle" else _dist_pt_to_rect_border(pt[0], pt[1], x, y, w, h)
+                for sk, x, y, w, h, cx, cy, r, extra in shapes:
+                    if sk == "circle":
+                        d = _dist_pt_to_circle_border(pt[0], pt[1], cx, cy, r)
+                    elif sk == "ellipse":
+                        erx, ery = extra
+                        d = _dist_pt_to_ellipse_border(pt[0], pt[1], cx, cy, erx, ery)
+                    elif sk == "polygon":
+                        d = _dist_pt_to_polygon_border(pt[0], pt[1], extra)
+                    elif sk == "iso_surface":
+                        d = 0.0 if _point_in_polygon(pt[0], pt[1], extra) else _dist_pt_to_polygon_border(pt[0], pt[1], extra)
+                    elif sk == "stadium":
+                        d = _dist_pt_to_stadium_border(pt[0], pt[1], x, y, w, h)
+                    else:
+                        d = _dist_pt_to_rect_border(pt[0], pt[1], x, y, w, h)
                     if d < best_d:
                         best_d = d
                 if best_d > lim:
@@ -433,6 +767,7 @@ def render_svg_to_png(
 
     svg_content = open(svg_path, encoding="utf-8").read()
     static_issues = audit_svg_static(svg_content)
+    diag_metrics = audit_svg_diagnostics(svg_content)
     failures: List[str] = []
     for k, vals in static_issues.items():
         if vals:
@@ -514,6 +849,7 @@ def render_svg_to_png(
                 const axisIssues = [];
                 const portCollisions = [];
                 const circleRimHits = [];
+                const shapeRimHits = [];
                 if (!isMplSvg) {
                     for (let i = 0; i < boxes.length; i++) {
                         for (let j = i + 1; j < boxes.length; j++) {
@@ -528,7 +864,8 @@ def render_svg_to_png(
                     const arrows = Array.from(svg.querySelectorAll('path[marker-end], line[marker-end]'));
                     const svgCtm = svg.getScreenCTM();
                     for (const ar of arrows) {
-                        if (ar.getAttribute('data-role') === 'axis') continue;
+                        const aRole = ar.getAttribute('data-role') || '';
+                        if (aRole === 'axis' || aRole === 'leader') continue;
                         const pr = ar.getBoundingClientRect();
                         const isHoriz = (pr.height <= 6 && pr.width >= 12);
                         const isVert = (pr.width <= 6 && pr.height >= 12);
@@ -556,7 +893,7 @@ def render_svg_to_png(
                     }
                     // Opposing-arrow / enter-vs-exit identical-port collision check
                     const connEls = Array.from(svg.querySelectorAll('path[marker-end], path[marker-start], line[marker-end], line[marker-start]'))
-                        .filter(el => !el.closest('defs') && el.getAttribute('data-role') !== 'axis');
+                        .filter(el => !el.closest('defs') && el.getAttribute('data-role') !== 'axis' && el.getAttribute('data-role') !== 'leader');
                     const conns = [];
                     for (const el of connEls) {
                         const ctm = el.getScreenCTM ? el.getScreenCTM() : svgCtm;
@@ -650,6 +987,76 @@ def render_svg_to_png(
                             );
                             if (tb.l < cr.left + 2.5 || tb.r > cr.right - 2.5 || cornerDist > rad - 0.5) {
                                 circleRimHits.push(`circle_rim_clip(${tb.txt.slice(0, 20)})`);
+                            }
+                        }
+                    }
+                    // Ellipse text containment check (excludes cylinder top caps & decorative graphics)
+                    const ellipses = Array.from(svg.querySelectorAll('ellipse'))
+                        .filter(el => !el.closest('defs') && !el.closest('[data-role="graphic"]') && !el.closest('g[data-kind="cylinder"]'));
+                    for (const el of ellipses) {
+                        const rxAttr = parseFloat(el.getAttribute('rx') || '0');
+                        const ryAttr = parseFloat(el.getAttribute('ry') || '0');
+                        if (rxAttr < 18.0 || ryAttr < 12.0) continue;
+                        const st = getComputedStyle(el);
+                        if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') <= 0.05) continue;
+                        const er = el.getBoundingClientRect();
+                        const erx = er.width / 2.0, ery = er.height / 2.0;
+                        if (erx < 12.0 || ery < 8.0) continue;
+                        const ecx = (er.left + er.right) / 2.0, ecy = (er.top + er.bottom) / 2.0;
+                        for (const tb of boxes) {
+                            if (tb.role === 'zone' || tb.role === 'arrow-label' || tb.role === 'callout') continue;
+                            const tcx = (tb.l + tb.r) / 2.0, tcy = (tb.t + tb.b) / 2.0;
+                            const centerNorm = Math.pow((tcx - ecx) / erx, 2) + Math.pow((tcy - ecy) / ery, 2);
+                            if (centerNorm >= 0.64) continue;
+                            const vIn = Math.min(2.5, (tb.b - tb.t) * 0.22);
+                            const corners = [
+                                [tb.l + 1.0, tb.t + vIn], [tb.r - 1.0, tb.t + vIn],
+                                [tb.l + 1.0, tb.b - vIn], [tb.r - 1.0, tb.b - vIn],
+                            ];
+                            const maxNorm = Math.max(...corners.map(([x, y]) => Math.pow((x - ecx) / erx, 2) + Math.pow((y - ecy) / ery, 2)));
+                            if (maxNorm > 1.0) {
+                                shapeRimHits.push(`ellipse_rim_clip(${tb.txt.slice(0, 20)})`);
+                            }
+                        }
+                    }
+                    // Diamond & hexagon slanted-edge text containment check
+                    const ptInPoly = (px, py, poly) => {
+                        let inside = false;
+                        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+                            const xi = poly[i][0], yi = poly[i][1];
+                            const xj = poly[j][0], yj = poly[j][1];
+                            if (((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / ((yj - yi) || 1e-12) + xi)) {
+                                inside = !inside;
+                            }
+                        }
+                        return inside;
+                    };
+                    const polyEls = Array.from(svg.querySelectorAll('g[data-kind="diamond"] polygon, g[data-kind="hexagon"] polygon'))
+                        .filter(el => !el.closest('defs') && !el.closest('[data-role="graphic"]'));
+                    for (const pl of polyEls) {
+                        const st = getComputedStyle(pl);
+                        if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') <= 0.05) continue;
+                        const ctm = pl.getScreenCTM ? pl.getScreenCTM() : svgCtm;
+                        if (!ctm) continue;
+                        const nums = (pl.getAttribute('points') || '').match(/[-+]?\\d*\\.?\\d+/g);
+                        if (!nums || nums.length < 6) continue;
+                        const polyPts = [];
+                        for (let k = 0; k < nums.length - 1; k += 2) {
+                            const ux = parseFloat(nums[k]), uy = parseFloat(nums[k + 1]);
+                            polyPts.push([ux * ctm.a + uy * ctm.c + ctm.e, ux * ctm.b + uy * ctm.d + ctm.f]);
+                        }
+                        const kindTag = pl.closest('g[data-kind]') ? pl.closest('g[data-kind]').getAttribute('data-kind') : 'polygon';
+                        for (const tb of boxes) {
+                            if (tb.role === 'zone' || tb.role === 'arrow-label' || tb.role === 'callout') continue;
+                            const tcx = (tb.l + tb.r) / 2.0, tcy = (tb.t + tb.b) / 2.0;
+                            if (!ptInPoly(tcx, tcy, polyPts)) continue;
+                            const vIn = Math.min(2.5, (tb.b - tb.t) * 0.22);
+                            const corners = [
+                                [tb.l + 1.0, tb.t + vIn], [tb.r - 1.0, tb.t + vIn],
+                                [tb.l + 1.0, tb.b - vIn], [tb.r - 1.0, tb.b - vIn],
+                            ];
+                            if (corners.some(([x, y]) => !ptInPoly(x, y, polyPts))) {
+                                shapeRimHits.push(`${kindTag}_rim_clip(${tb.txt.slice(0, 20)})`);
                             }
                         }
                     }
@@ -1018,6 +1425,7 @@ def render_svg_to_png(
                     axisIssues: [...new Set(axisIssues)],
                     portCollisions: [...new Set(portCollisions)],
                     circleRimHits: [...new Set(circleRimHits)],
+                    shapeRimHits: [...new Set(shapeRimHits)],
                     minPrintPt: minPrintPt < 999 ? minPrintPt : 0,
                 };
             }""",
@@ -1045,6 +1453,8 @@ def render_svg_to_png(
         failures.append(f"Opposing port collision: {dom_audit['portCollisions'][:4]}")
     if dom_audit.get("circleRimHits"):
         failures.append(f"Circle rim text clip: {dom_audit['circleRimHits'][:4]}")
+    if dom_audit.get("shapeRimHits"):
+        failures.append(f"Shape rim text clip: {dom_audit['shapeRimHits'][:4]}")
     if dom_audit["textCount"] > 0 and dom_audit["minPrintPt"] < min_print_pt:
         failures.append(f"Minimum printed font {dom_audit['minPrintPt']:.2f}pt < {min_print_pt:.1f}pt at {print_cm}cm")
 
@@ -1052,7 +1462,7 @@ def render_svg_to_png(
     im.save(out_png, dpi=(dpi, dpi))
     px_metrics, px_fails = audit_png_image(out_png)
     failures.extend(px_fails)
-    report = {**dom_audit, **px_metrics}
+    report = {**dom_audit, **px_metrics, **diag_metrics}
     return report, failures
 
 
@@ -1080,6 +1490,8 @@ def main() -> int:
     Image.open(args.output_png).convert("L").save(gray_out, dpi=(600, 600))
 
     print(f"[AUDIT] {os.path.basename(args.input_path)} -> {report}")
+    for note in report.get("diagnostic_warnings", []) or []:
+        print(f"  [NOTE] {note}")
     if failures:
         for f in failures:
             print(f"  [FAIL] {f}")
