@@ -136,7 +136,7 @@ PROSE_CRAFT_CHECKS = [
     ("mechanical additive opener ('Additionally,/Moreover,/Furthermore,')", re.compile(r"(?:^|[.!?]\s+)(?:Additionally|Moreover|Furthermore),"), 5, 10),
     ("uncited vague attribution ('experts believe / studies have shown')", re.compile(r"\b(?:experts?\s+(?:believe|agree|suggest)|studies\s+have\s+shown|researchers?\s+(?:generally\s+)?agree|many\s+scholars?\s+(?:point\s+out|argue))\b(?!\s*\\cite)", re.I), 0, None),
     ("bold-label self-restatement ('\\textbf{Word:} Word ...')", re.compile(r"\\textbf\{([A-Za-z]{4,20}):?\}\s*:?\s*\1\b", re.I), 0, None),
-    ("rebuttal/marketing tic ('Candidly,/quantitative guardrail/decision-ready/unlock')", re.compile(r"(?:\bCandidly,|\bquantitative\s+guardrails?\b|\bdecision-ready\b|\bunlock(?:s|ed|ing)?\b)", re.I), 1, 3),
+    ("rebuttal/marketing tic ('Candidly,/quantitative guardrail/decision-ready/metaphorical unlock')", re.compile(r"(?:\bCandidly,|\bquantitative\s+guardrails?\b|\bdecision-ready\b|\bphantom\s+(?:savings?|concrete\s+savings?)\b|\bunlock(?:s|ed|ing)?\s+(?:new|full|strong|significant|substantial|hidden|massive|unprecedented|super-additive|synerg\w*|value|growth|potential|efficiency|gains?|benefits?|savings?|opportunities|\+\d))", re.I), 1, 3),
 ]
 
 FORBIDDEN_STANDALONE_SECTIONS = re.compile(
@@ -155,6 +155,8 @@ META_PIPELINE_LEAK_RE = re.compile(
     r"\bexclude(?:d|s|ing)?\s+(?:all\s+)?post-(?:19|20)\d\d\s+(?:publications?|papers?|sources?|reports?|literature|data)\b|"
     r"\bpublication\s+year\s*\$?\s*(?:<=|\\le|\\leq|\u2264)\s*(?:19|20)\d\d\s*\$?|"
     r"\bStage(?:~|\s+)[1-7]\s+(?:Monte\s+Carlo|solver|pipeline|artifact|audit|verification|sensitivity)\b|"
+    r"\bverbatim\s+inside\s+our\s+solver\b|"
+    r"\binterior\s+identifiability\s+audit\b|"
     r"\bzero\s+dead[- ]code\b|"
     r"\bdead[- ]code\s+parameters?\b|"
     r"\borphaned\s+equations?\b|"

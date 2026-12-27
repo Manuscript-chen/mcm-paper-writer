@@ -26,8 +26,9 @@ Every blind validation paper is scored independently by a blind COMAP Red-Team r
 | :--- | :--- | :---: | :--- | :---: |
 | **Prior Unseen Waves** | `n = 15` unseen problems across Tracks A–F (v8.1–v8.2) | `14 / 15` Build + `.docx` | `14` `CONDITIONAL_PASS`, `1` `FAIL` | `73.11 -> 77.94` |
 | **Batch 3A (v9.0 Remediation)** | `n = 4` (Tracks A, C, E, F; `mcmthesis` migration) | **`4 / 4 (100%)`** (`14–29 oMathPara`, `423–1,015 oMath`) | **`4 / 4 (100%) PASS`** (`0` High; **`+16.94 pts`** vs. prior `74.26 / 0% PASS`) | **`91.20`** |
-| **Batch 3B (v9.0 Brand-New Unseen)** | `n = 8` (Tracks A, B, C×2, D×2, E, F; two-pass repair) | **`8 / 8 (100%)`** (`13–22 oMathPara`, `434–744 oMath`) | **`3 / 8 (37.5%)` Immediate `PASS`** (`0` High: A `90.55`, C `90.15`, F `89.80`); `5 / 8` `CONDITIONAL_PASS` (`1–2` High: `77.40–88.45`); **`0` `FAIL`** | **`84.54`** |
-| **Combined v9.0 Cohort** | **`n = 12`** (`27` cumulative unique unseen A–F problems) | **`12 / 12 (100%)`** | **`7 / 12 (58.3%) PASS`**, `5` `CONDITIONAL_PASS`, **`0` `FAIL`** | **`86.76`** |
+| **Batch 3B (v9.0 Brand-New Unseen)** | `n = 8` (Tracks A, B, C×2, D×2, E, F; initial v9.0) | **`8 / 8 (100%)`** (`13–22 oMathPara`, `434–744 oMath`) | **`3 / 8 (37.5%)` Immediate `PASS`** (`0` High: A `90.55`, C `90.15`, F `89.80`); `5 / 8` `CONDITIONAL_PASS`; **`0` `FAIL`** | **`84.54`** |
+| **Batch 3C (v9.1 Gates Verified)** | `n = 8` (same 8 unseen A–F after v9.1 gates on the 5 `COND` cases) | **`8 / 8 (100%)`** (`blue=0, blk=0, acc=0, str$=0`) | **`7 / 8 (87.5%) PASS`** (`0` High: C `93.60`, B `91.15`, A `90.55`, C `90.15`, D `89.80`, F `89.80`, E `89.10`); `1` `CONDITIONAL_PASS` (D `81.80`); **`0` `FAIL`** | **`89.49`** |
+| **Combined v9.0/v9.1 Cohort** | **`n = 12`** (`27` cumulative unique unseen A–F problems) | **`12 / 12 (100%)`** | **`11 / 12 (91.7%) PASS`**, `1` `CONDITIONAL_PASS`, **`0` `FAIL`** | **`90.06`** |
 
 ### v9.1 New Deterministic Gates (Closing Batch 3B Root Causes)
 - **Code-to-Equation Numerical Spot-Check**: Stage 7 evaluates printed LaTeX equations directly against executed solver outputs and verifies parameter vectors/matrices, regime flags, and MC sampling bounds verbatim.
