@@ -1,4 +1,4 @@
-# mcm-paper-writer (v9.3)
+# mcm-paper-writer (v9.4)
 
 Year-agnostic, COMAP Outstanding-grade Agent Skill for end-to-end MCM/ICM mathematical modeling, scientific visualization, canonical `mcmthesis` LaTeX typesetting, editable native-OMML Word draft export, and automated judge-perspective verification across Problems A, B, C, D, E, and F.
 
@@ -29,6 +29,10 @@ Every blind validation paper is scored independently by a blind COMAP Red-Team r
 | **Batch 3B (v9.0 Brand-New Unseen)** | `n = 8` (Tracks A, B, C×2, D×2, E, F; initial v9.0) | **`8 / 8 (100%)`** (`13–22 oMathPara`, `434–744 oMath`) | **`3 / 8 (37.5%)` Immediate `PASS`** (`0` High: A `90.55`, C `90.15`, F `89.80`); `5 / 8` `CONDITIONAL_PASS`; **`0` `FAIL`** | **`84.54`** |
 | **Batch 3C (v9.1 Gates Verified)** | `n = 8` (same 8 unseen A–F after v9.1 gates on the 5 `COND` cases) | **`8 / 8 (100%)`** (`blue=0, blk=0, acc=0, str$=0`) | **`7 / 8 (87.5%) PASS`** (`0` High: C `93.60`, B `91.15`, A `90.55`, C `90.15`, D `89.80`, F `89.80`, E `89.10`); `1` `CONDITIONAL_PASS` (D `81.80`); **`0` `FAIL`** | **`89.49`** |
 | **Combined v9.0/v9.1 Cohort** | **`n = 12`** (`27` cumulative unique unseen A–F problems) | **`12 / 12 (100%)`** | **`11 / 12 (91.7%) PASS`**, `1` `CONDITIONAL_PASS`, **`0` `FAIL`** | **`90.06`** |
+
+### v9.4 Implicit Anti-Overlap Arrow, Anti-Border-Jam & Clean Pointer Constraints
+- **3D Horizontal-First Monotonic Non-Crossing Pointer Solver & Arrowhead De-Overlapping (`mcm_3d_scene_kit.py`)**: Automatically projects 3D meshes and force vectors before save, assigns callouts strictly to the same outer side, applies L2-optimal monotonic vertical separation for short pure-horizontal hairlines (`callout_crossings = 0`, max angle `<= 4.5°`), and defers/filters 3D flow-trajectory cones against projected screen distance (`min_arrow_sep = 0.048`, `arrowhead_overlaps = 0`).
+- **2D Auto-Port-Spread, Border Kiss-Padding & Four New Auditor Gates (`mcm_svg_kit.py` + `render_and_audit_figure.py`)**: Replaces bloated markers with sleek tapered arrowheads (`1.8 px` border kiss pullback), automatically spreads duplicate ports (`±14/±26 px`), widens workflow/hub shafts (`>= 26 px`), and permanently enforces `jammed_short_arrow`, `arrow_overlap`, `arrow_grazes_border`, and `leader_crossing` in `audit_svg_static()` (`11/11` showcase SVGs pass).
 
 ### v9.3 True 3D Physical Cutaways, Motion-Field Scenes & Clear 2D-vs-3D Routing
 - **Clean Flat-2D Workflows vs. True 3D Physical Scenes**: Clarifies routing unambiguously across all docs—standard methodology flowcharts stay clean **flat 2D** in `scripts/mcm_svg_kit.py` using role-matched semantic geometry and calm frameless side notes (never forcing artificial 3D onto routine workflows), reserving `build_isometric_layered_architecture()` strictly for multi-layer physical or cyber-physical spatial systems.

@@ -109,11 +109,11 @@ TRACK_SVG_THEMES: Dict[str, Dict[str, str]] = {
 }
 
 ARROW_TIERS = {
-    "primary":  {"width": 2.8, "color": "#141D26", "dash": ""},
-    "accent":   {"width": 2.5, "color": "#7E4A3E", "dash": ""},
-    "normal":   {"width": 1.9, "color": "#374754", "dash": ""},
-    "substep":  {"width": 1.5, "color": "#5C6B78", "dash": ""},
-    "feedback": {"width": 1.4, "color": "#74828E", "dash": "5,4"},
+    "primary":  {"width": 2.5, "color": "#141D26", "dash": "",    "mw": 9.4, "mh": 7.2, "refx": 4.4},
+    "accent":   {"width": 2.2, "color": "#7E4A3E", "dash": "",    "mw": 9.0, "mh": 6.9, "refx": 4.6},
+    "normal":   {"width": 1.8, "color": "#374754", "dash": "",    "mw": 8.5, "mh": 6.5, "refx": 5.0},
+    "substep":  {"width": 1.5, "color": "#5C6B78", "dash": "",    "mw": 8.2, "mh": 6.3, "refx": 5.2},
+    "feedback": {"width": 1.4, "color": "#74828E", "dash": "5,4", "mw": 8.2, "mh": 6.3, "refx": 5.2},
 }
 
 ARROW_TIER_ALIASES: Dict[str, str] = {
@@ -136,6 +136,43 @@ def _resolve_arrow_tier(tier: str) -> Tuple[str, Dict[str, Any]]:
     key = (tier or "normal").strip().lower()
     resolved = key if key in ARROW_TIERS else ARROW_TIER_ALIASES.get(key, "normal")
     return resolved, ARROW_TIERS[resolved]
+
+
+def _kiss_pullback(seg_len: float, cfg: Dict[str, Any]) -> float:
+    """Pull destination endpoint back along final tangent so tapered tip kisses border cleanly."""
+    if seg_len < 18.0:
+        return 0.0
+    mw = float(cfg.get("mw", 8.5))
+    refx = float(cfg.get("refx", 5.0))
+    overhang = max(0.0, (8.2 - refx) * (mw / 8.5))
+    desired = 1.8 + overhang
+    if seg_len >= 20.5:
+        return min(desired, max(0.0, seg_len - 18.5))
+    return min(1.8, max(0.0, seg_len - 18.2))
+
+
+def _pt_in_poly(px: float, py: float, pts: Sequence[Tuple[float, float]]) -> bool:
+    inside = False
+    n = len(pts)
+    if n < 3:
+        return False
+    j = n - 1
+    for i in range(n):
+        xi, yi = pts[i]
+        xj, yj = pts[j]
+        if ((yi > py) != (yj > py)) and (px < (xj - xi) * (py - yi) / ((yj - yi) or 1e-12) + xi):
+            inside = not inside
+        j = i
+    return inside
+
+
+def _dist_pt_seg(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
+    dx, dy = bx - ax, by - ay
+    sq = dx * dx + dy * dy
+    if sq < 1e-9:
+        return math.hypot(px - ax, py - ay)
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / sq))
+    return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
 
 
 def _blend_hex(hex_a: str, hex_b: str, t: float) -> str:
@@ -412,6 +449,7 @@ class MCMDiagramCanvas:
         self.nodes: Dict[str, NodeRef] = {}
         self.records: List[Dict[str, Any]] = []
         self.edges: List[Dict[str, Any]] = []
+        self._port_usage: Dict[Tuple[str, str], List[float]] = {}
         self._id_seq = 0
 
     def _next_id(self, prefix: str) -> str:
@@ -821,13 +859,26 @@ class MCMDiagramCanvas:
             elif tx > bx + est_w:
                 sx, sy = bx + est_w + 6.0, float(y)
             elif ty < by:
-                sx, sy = bx + est_w / 2.0, by - 4.0
+                sx = max(bx + 8.0, min(bx + est_w - 8.0, tx))
+                sy = by - 5.0
             else:
-                sx, sy = bx + est_w / 2.0, by + est_h + 4.0
+                sx = max(bx + 8.0, min(bx + est_w - 8.0, tx))
+                sy = by + est_h + 5.0
+            dx_l, dy_l = tx - sx, ty - sy
+            if (tx < bx or tx > bx + est_w) and abs(dx_l) >= abs(dy_l) and abs(dy_l) > 4.0 and abs(dx_l) >= 18.0:
+                tick_x = sx + math.copysign(min(12.0, abs(dx_l) * 0.35), dx_l)
+                l_path = (
+                    f'<path d="M {sx:.1f},{sy:.1f} L {tick_x:.1f},{sy:.1f} L {tx:.1f},{ty:.1f}" '
+                    f'fill="none" stroke="#64748B" stroke-width="0.95" data-role="leader"/>'
+                )
+            else:
+                l_path = (
+                    f'<line x1="{sx:.1f}" y1="{sy:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" '
+                    f'stroke="#64748B" stroke-width="0.95" data-role="leader"/>'
+                )
             leader_svg = (
-                f'<line x1="{sx:.1f}" y1="{sy:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" '
-                f'stroke="#64748B" stroke-width="1.0" data-role="leader"/>'
-                f'<circle cx="{tx:.1f}" cy="{ty:.1f}" r="2.5" fill="#64748B" data-role="graphic"/>'
+                l_path
+                + f'<circle cx="{tx:.1f}" cy="{ty:.1f}" r="2.5" fill="#FFFFFF" stroke="#64748B" stroke-width="1.3" data-role="graphic"/>'
             )
             self.arrows_svg.append(leader_svg)
 
@@ -850,19 +901,11 @@ class MCMDiagramCanvas:
                      center_lines: Sequence[str], spoke_items: Sequence[Any],
                      tone: str = "primary") -> Tuple[NodeRef, List[NodeRef]]:
         """Radial hub-and-spoke ring architecture (hairline orbit + central focal hexagon + geometric spokes)."""
-        orbit_svg = (
-            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r_orbit:.1f}" fill="none" '
-            f'stroke="{self.theme["zone_stroke"]}" stroke-width="1.2" stroke-dasharray="5,4" data-role="graphic"/>'
-        )
-        self.zones_svg.append(orbit_svg)
-        self.grouped_svg.append(orbit_svg)
-
         eff_fs = max(self._min_svg_px(), 15.6)
         c_flat = [sub for ln in center_lines for sub in str(ln).split("\n")]
         c_max_ch = max((len(s) for s in c_flat), default=4)
-        hub_w = max(r_center * 2.15, c_max_ch * eff_fs * 0.64 + 34.0)
-        hub_h = max(r_center * 1.50, len(c_flat) * eff_fs * 1.38 + 20.0)
-        hub = self.add_hexagon(cx, cy, hub_w, hub_h, c_flat, tone=tone, emphasis="focal", font_size=eff_fs)
+        hub_w = max(r_center * 1.90, c_max_ch * eff_fs * 0.62 + 30.0)
+        hub_h = max(r_center * 1.34, len(c_flat) * eff_fs * 1.36 + 18.0)
 
         n = len(spoke_items)
         preset_angles: Dict[int, List[float]] = {
@@ -889,11 +932,23 @@ class MCMDiagramCanvas:
 
         default_shapes = ("ellipse", "hexagon", "circle")
         default_tones = ("white", "secondary", "neutral")
-        spokes: List[NodeRef] = []
+        spoke_specs = []
+        hub_indent = min(hub_w * 0.16, hub_h * 0.42)
+        hub_poly = [
+            (cx - hub_w / 2.0 + hub_indent, cy - hub_h / 2.0),
+            (cx + hub_w / 2.0 - hub_indent, cy - hub_h / 2.0),
+            (cx + hub_w / 2.0, cy),
+            (cx + hub_w / 2.0 - hub_indent, cy + hub_h / 2.0),
+            (cx - hub_w / 2.0 + hub_indent, cy + hub_h / 2.0),
+            (cx - hub_w / 2.0, cy),
+        ]
+        min_shaft = 30.0
+        req_orbit = float(r_orbit)
+        max_orbit = 1e9
         for idx, item in enumerate(spoke_items):
             if isinstance(item, dict):
                 s_lines = item.get("lines", ["Node"])
-                s_shape = item.get("shape", default_shapes[idx % len(default_shapes)])
+                s_shape = item.get("shape") or item.get("kind") or default_shapes[idx % len(default_shapes)]
                 s_tone = item.get("tone", default_tones[idx % len(default_tones)])
                 s_dir = item.get("direction", "out")
             elif isinstance(item, str):
@@ -909,23 +964,68 @@ class MCMDiagramCanvas:
 
             s_flat = [sub for ln in s_lines for sub in str(ln).split("\n")]
             max_ch = max((len(s) for s in s_flat), default=4)
-            est_w = max_ch * eff_fs * 0.58 + 16.0
-            est_h = len(s_flat) * eff_fs * 1.32 + 12.0
+            est_tw = max_ch * eff_fs * 0.55
+            est_th = len(s_flat) * eff_fs * 1.26
             ang = math.radians(angles_deg[idx])
-            sx = cx + r_orbit * math.cos(ang)
-            sy = cy + r_orbit * math.sin(ang)
+            ux, uy = math.cos(ang), math.sin(ang)
 
             if s_shape == "circle":
-                rad = max(36.0, math.hypot(est_w / 2.0, est_h / 2.0) + 6.0)
-                node = self.add_circle(sx, sy, rad, s_flat, tone=s_tone, font_size=eff_fs)
+                rad = max(35.0, math.hypot(est_tw / 2.0, est_th / 2.0) + 8.0)
+                dims = (rad, rad)
+                sp_r_along = rad
+                half_x, half_y = rad, rad
             elif s_shape == "hexagon":
-                hw = max(108.0, est_w + 34.0)
-                hh = max(56.0, est_h + 14.0)
-                node = self.add_hexagon(sx, sy, hw, hh, s_flat, tone=s_tone, emphasis="normal", font_size=eff_fs)
+                hw = max(92.0, est_tw + 44.0)
+                hh = max(54.0, est_th + 20.0)
+                dims = (hw, hh)
+                ind = min(hw * 0.16, hh * 0.42)
+                sp_poly = [
+                    (-hw / 2.0 + ind, -hh / 2.0), (hw / 2.0 - ind, -hh / 2.0), (hw / 2.0, 0.0),
+                    (hw / 2.0 - ind, hh / 2.0), (-hw / 2.0 + ind, hh / 2.0), (-hw / 2.0, 0.0),
+                ]
+                sp_exit = _ray_poly_exit(0.0, 0.0, -ux, -uy, sp_poly)
+                sp_r_along = math.hypot(sp_exit[0], sp_exit[1])
+                half_x, half_y = hw / 2.0, hh / 2.0
             else:
-                rx = max(56.0, est_w * 0.76)
-                ry = max(32.0, est_h * 0.80)
-                node = self.add_ellipse(sx, sy, rx, ry, s_flat, tone=s_tone, font_size=eff_fs)
+                rx = max(48.0, est_tw * 0.78 + 14.0)
+                ry = max(30.0, est_th * 0.68 + 10.0)
+                dims = (rx, ry)
+                sp_r_along = 1.0 / max(1e-6, math.hypot(ux / rx, uy / ry))
+                half_x, half_y = rx, ry
+
+            hub_exit = _ray_poly_exit(cx, cy, ux, uy, hub_poly)
+            hub_r_along = math.hypot(hub_exit[0] - cx, hub_exit[1] - cy)
+            req_orbit = max(req_orbit, hub_r_along + sp_r_along + min_shaft)
+            if ux > 0.1:
+                max_orbit = min(max_orbit, (self.width - 10.0 - half_x - cx) / ux)
+            elif ux < -0.1:
+                max_orbit = min(max_orbit, (cx - 10.0 - half_x) / (-ux))
+            if uy > 0.1:
+                max_orbit = min(max_orbit, (self.height - 10.0 - half_y - cy) / uy)
+            elif uy < -0.1:
+                max_orbit = min(max_orbit, (cy - 10.0 - half_y) / (-uy))
+            spoke_specs.append((s_flat, s_shape, s_tone, s_dir, ang, dims))
+
+        eff_orbit = min(req_orbit, max_orbit) if max_orbit > float(r_orbit) else float(r_orbit)
+        orbit_svg = (
+            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{eff_orbit:.1f}" fill="none" '
+            f'stroke="{self.theme["zone_stroke"]}" stroke-width="1.2" stroke-dasharray="5,4" data-role="graphic"/>'
+        )
+        self.zones_svg.append(orbit_svg)
+        self.grouped_svg.append(orbit_svg)
+
+        hub = self.add_hexagon(cx, cy, hub_w, hub_h, c_flat, tone=tone, emphasis="focal", font_size=eff_fs)
+
+        spokes: List[NodeRef] = []
+        for s_flat, s_shape, s_tone, s_dir, ang, dims in spoke_specs:
+            sx = cx + eff_orbit * math.cos(ang)
+            sy = cy + eff_orbit * math.sin(ang)
+            if s_shape == "circle":
+                node = self.add_circle(sx, sy, dims[0], s_flat, tone=s_tone, font_size=eff_fs)
+            elif s_shape == "hexagon":
+                node = self.add_hexagon(sx, sy, dims[0], dims[1], s_flat, tone=s_tone, emphasis="normal", font_size=eff_fs)
+            else:
+                node = self.add_ellipse(sx, sy, dims[0], dims[1], s_flat, tone=s_tone, font_size=eff_fs)
             spokes.append(node)
 
             if s_dir == "in":
@@ -1025,8 +1125,8 @@ class MCMDiagramCanvas:
                 tx = cx + w * 0.50 + 22.0
                 leader_parts.append(
                     f'<line x1="{edge_pt[0]:.1f}" y1="{edge_pt[1]:.1f}" x2="{tx - 8.0:.1f}" y2="{edge_pt[1]:.1f}" '
-                    f'stroke="#64748B" stroke-width="1.0" data-role="leader"/>'
-                    f'<circle cx="{edge_pt[0]:.1f}" cy="{edge_pt[1]:.1f}" r="2.5" fill="{st}" data-role="graphic"/>'
+                    f'stroke="#64748B" stroke-width="0.95" data-role="leader"/>'
+                    f'<circle cx="{edge_pt[0]:.1f}" cy="{edge_pt[1]:.1f}" r="2.5" fill="#FFFFFF" stroke="{st}" stroke-width="1.3" data-role="graphic"/>'
                 )
                 title_svg = self._svg_text_lines(
                     tx, edge_pt[1], title_lines, font_size, color=st, bold_first=True,
@@ -1037,8 +1137,8 @@ class MCMDiagramCanvas:
                 tx = cx - w * 0.50 - 22.0
                 leader_parts.append(
                     f'<line x1="{tx + 8.0:.1f}" y1="{edge_pt[1]:.1f}" x2="{edge_pt[0]:.1f}" y2="{edge_pt[1]:.1f}" '
-                    f'stroke="#64748B" stroke-width="1.0" data-role="leader"/>'
-                    f'<circle cx="{edge_pt[0]:.1f}" cy="{edge_pt[1]:.1f}" r="2.5" fill="{st}" data-role="graphic"/>'
+                    f'stroke="#64748B" stroke-width="0.95" data-role="leader"/>'
+                    f'<circle cx="{edge_pt[0]:.1f}" cy="{edge_pt[1]:.1f}" r="2.5" fill="#FFFFFF" stroke="{st}" stroke-width="1.3" data-role="graphic"/>'
                 )
                 title_svg = self._svg_text_lines(
                     tx, edge_pt[1], title_lines, font_size, color=st, bold_first=True,
@@ -1344,63 +1444,264 @@ class MCMDiagramCanvas:
         return ref
 
     # --- Layer 3: Center-Aligned Straight / Orthogonal / Curved Arrows ---
+    def _usable_face_half_span(self, node: NodeRef, side: str) -> float:
+        face_len = node.w if side in ("top", "bottom") else node.h
+        if node.kind == "diamond":
+            return max(0.0, face_len * 0.28)
+        if node.kind == "hexagon" and side in ("left", "right"):
+            return max(0.0, face_len * 0.26)
+        if node.kind in ("circle", "ellipse", "stadium"):
+            return max(0.0, face_len * 0.34)
+        return max(0.0, face_len * 0.5 - 12.0)
+
+    def _record_port_pt(self, node_id: str, pt: Tuple[float, float]) -> None:
+        if not node_id or node_id.startswith("zone_"):
+            return
+        nd = self.nodes.get(node_id)
+        if nd is None or nd.w <= 0.0 or nd.h <= 0.0:
+            return
+        if nd.kind in ("plate", "waypoint", "iso_slab", "iso_prism", "callout_note"):
+            return
+        dx, dy = pt[0] - nd.cx, pt[1] - nd.cy
+        nx = dx / max(1.0, nd.w * 0.5)
+        ny = dy / max(1.0, nd.h * 0.5)
+        if abs(nx) >= abs(ny):
+            side = "right" if dx >= 0.0 else "left"
+            off = dy
+        else:
+            side = "bottom" if dy >= 0.0 else "top"
+            off = dx
+        used = self._port_usage.setdefault((node_id, side), [])
+        if not any(abs(u - off) < 1.0 for u in used):
+            used.append(off)
+
+    def _claim_port_offset(self, node: NodeRef, side: str, requested_offset: float, prefer_sign: float = 1.0) -> float:
+        if node.node_id.startswith("zone_") or node.kind in ("plate", "waypoint", "iso_slab", "iso_prism"):
+            return float(requested_offset)
+        used = self._port_usage.setdefault((node.node_id, side), [])
+        req = float(requested_offset)
+        if abs(req) > 1e-6:
+            used.append(req)
+            return req
+        if not any(abs(u) < 6.0 for u in used):
+            used.append(0.0)
+            return 0.0
+        max_off = self._usable_face_half_span(node, side)
+        if max_off < 4.0:
+            used.append(0.0)
+            return 0.0
+        steps = [14.0, -14.0, 26.0, -26.0, 38.0, -38.0] if prefer_sign >= 0.0 else [-14.0, 14.0, -26.0, 26.0, -38.0, 38.0]
+        best_c = 0.0
+        best_gap = -1.0
+        for raw_c in steps:
+            c = max(-max_off, min(max_off, raw_c))
+            gap = min(abs(c - u) for u in used)
+            if gap >= 6.0:
+                used.append(c)
+                return c
+            if gap > best_gap:
+                best_gap = gap
+                best_c = c
+        used.append(best_c)
+        return best_c
+
+    def _label_grazes_node(self, lx: float, ly: float, est_w: float, est_h: float, anchor: str) -> bool:
+        if anchor == "start":
+            x0, x1 = lx, lx + est_w
+        elif anchor == "end":
+            x0, x1 = lx - est_w, lx
+        else:
+            x0, x1 = lx - est_w * 0.5, lx + est_w * 0.5
+        y0, y1 = ly - est_h * 0.80, ly + est_h * 0.20
+        sample_pts = [
+            (0.5 * (x0 + x1), 0.5 * (y0 + y1)),
+            (x0, y0), (x1, y0), (x0, y1), (x1, y1),
+        ]
+        for nd in self.nodes.values():
+            if nd.node_id.startswith("zone_") or nd.kind in ("plate", "waypoint", "iso_slab", "iso_prism", "callout_note"):
+                continue
+            pts = nd.meta.get("points")
+            if pts and nd.kind in ("diamond", "hexagon", "parallelogram"):
+                for px, py in sample_pts:
+                    if _pt_in_poly(px, py, pts):
+                        return True
+                    for i in range(len(pts)):
+                        a, b = pts[i], pts[(i + 1) % len(pts)]
+                        if _dist_pt_seg(px, py, a[0], a[1], b[0], b[1]) < 5.5:
+                            return True
+            else:
+                if x1 > nd.x - 4.0 and x0 < nd.x + nd.w + 4.0 and y1 > nd.y - 4.0 and y0 < nd.y + nd.h + 4.0:
+                    return True
+        return False
+
+    def _place_arrow_label(
+        self,
+        p1: Tuple[float, float],
+        p2: Tuple[float, float],
+        label: str,
+        label_offset: Tuple[float, float],
+        label_anchor: str,
+        lbl_fs: float,
+    ) -> Tuple[float, float, str]:
+        x1, y1 = p1
+        x2, y2 = p2
+        dx, dy = x2 - x1, y2 - y1
+        seg_len = max(1.0, math.hypot(dx, dy))
+        tx, ty = dx / seg_len, dy / seg_len
+        nx, ny = -ty, tx
+        if ny > 0.0:
+            nx, ny = -nx, -ny
+
+        est_w = max(24.0, len(label) * lbl_fs * 0.55)
+        est_h = lbl_fs * 1.15
+        is_default_off = (abs(label_offset[0]) <= 2.0 and abs(label_offset[1] + 8.0) <= 4.0)
+        anc = label_anchor
+
+        if is_default_off:
+            if abs(tx) >= abs(ty):
+                lx = 0.5 * (x1 + x2)
+                ly = 0.5 * (y1 + y2) - 11.0
+            else:
+                lx = 0.5 * (x1 + x2) + 12.0
+                ly = 0.5 * (y1 + y2) + 5.0
+                if anc == "middle":
+                    anc = "start"
+        else:
+            lx = 0.5 * (x1 + x2) + float(label_offset[0])
+            ly = 0.5 * (y1 + y2) + float(label_offset[1])
+
+        def _is_clear(cx_t: float, cy_t: float, a_t: str) -> bool:
+            if math.hypot(cx_t - x1, cy_t - y1) < 12.0 or math.hypot(cx_t - x2, cy_t - y2) < 12.0:
+                return False
+            if cx_t < 10.0 or cx_t > self.width - 10.0 or cy_t < 16.0 or cy_t > self.height - 8.0:
+                return False
+            return not self._label_grazes_node(cx_t, cy_t, est_w, est_h, a_t)
+
+        if not _is_clear(lx, ly, anc):
+            # Try clean shifted spots along the segment and perpendicular to shaft
+            candidates: List[Tuple[float, float, str]] = []
+            for frac in (0.50, 0.62, 0.38, 0.72, 0.28):
+                bx, by = x1 + frac * dx, y1 + frac * dy
+                for perp in (12.0, -14.0, 18.0, -20.0):
+                    if abs(tx) >= abs(ty):
+                        candidates.append((bx, by - perp, "middle"))
+                    else:
+                        candidates.append((bx + perp, by + 5.0, "start" if perp > 0 else "end"))
+            for cx_t, cy_t, a_t in candidates:
+                if _is_clear(cx_t, cy_t, a_t):
+                    lx, ly, anc = cx_t, cy_t, a_t
+                    break
+        return lx, ly, anc
+
     def add_arrow_pts(self, p1: Tuple[float, float], p2: Tuple[float, float], tier: str = "normal",
                       label: str = "", label_offset: Tuple[float, float] = (0.0, -8.0),
                       src_id: str = "", dst_id: str = "", label_anchor: str = "middle") -> None:
-        x1, y1 = p1; x2, y2 = p2
+        x1, y1 = float(p1[0]), float(p1[1])
+        x2, y2 = float(p2[0]), float(p2[1])
         eff_tier, cfg = _resolve_arrow_tier(tier)
         col, sw, da = cfg["color"], cfg["width"], cfg["dash"]
         dash_attr = f' stroke-dasharray="{da}"' if da else ""
-        path = f'<path d="M {x1:.1f},{y1:.1f} L {x2:.1f},{y2:.1f}" fill="none" stroke="{col}" stroke-width="{sw:.1f}"{dash_attr} marker-end="url(#arrow_{eff_tier})"/>'
+        self._record_port_pt(src_id, (x1, y1))
+        self._record_port_pt(dst_id, (x2, y2))
+
+        seg_len = math.hypot(x2 - x1, y2 - y1)
+        pull = _kiss_pullback(seg_len, cfg)
+        if pull > 0.0 and seg_len > 1e-6:
+            ux, uy = (x2 - x1) / seg_len, (y2 - y1) / seg_len
+            ex2, ey2 = x2 - ux * pull, y2 - uy * pull
+        else:
+            ex2, ey2 = x2, y2
+
+        path = f'<path d="M {x1:.1f},{y1:.1f} L {ex2:.1f},{ey2:.1f}" fill="none" stroke="{col}" stroke-width="{sw:.1f}"{dash_attr} marker-end="url(#arrow_{eff_tier})"/>'
         self.arrows_svg.append(path)
         self.grouped_svg.append(path)
         lbl_fs = max(self._min_svg_px(), 15.5)
         if label:
-            lx = (x1 + x2) / 2.0 + label_offset[0]
-            ly = (y1 + y2) / 2.0 + label_offset[1]
+            lx, ly, eff_anc = self._place_arrow_label((x1, y1), (ex2, ey2), label, label_offset, label_anchor, lbl_fs)
             lbl = (
-                f'<text x="{lx:.1f}" y="{ly:.1f}" text-anchor="{label_anchor}" '
+                f'<text x="{lx:.1f}" y="{ly:.1f}" text-anchor="{eff_anc}" '
                 f'font-family="{self.sans_family}" font-size="{lbl_fs:.1f}" font-weight="700" '
                 f'fill="{col}" stroke="#FFFFFF" stroke-width="3.6" paint-order="stroke" '
                 f'data-role="arrow-label">{_format_svg_math_inline(label)}</text>'
             )
             self.labels_svg.append(lbl)
             self.grouped_svg.append(lbl)
-        self.edges.append({"src": src_id, "dst": dst_id, "x1": x1, "y1": y1, "x2": x2, "y2": y2,
+        self.edges.append({"src": src_id, "dst": dst_id, "x1": x1, "y1": y1, "x2": ex2, "y2": ey2,
                            "tier": eff_tier, "color": col, "width": sw, "dash": da, "label": label})
 
     def add_arrow(self, src: NodeRef, dst: NodeRef, src_side: str = "right", dst_side: str = "left",
                   tier: str = "normal", label: str = "", elbow: Optional[str] = None,
                   label_offset: Tuple[float, float] = (0.0, -8.0),
                   src_offset: float = 0.0, dst_offset: float = 0.0) -> None:
-        x1, y1 = src.port(src_side, offset=src_offset)
-        x2, y2 = dst.port(dst_side, offset=dst_offset)
-        if elbow is None:
-            self.add_arrow_pts((x1, y1), (x2, y2), tier=tier, label=label, label_offset=label_offset, src_id=src.node_id, dst_id=dst.node_id)
-            return
+        src_pref = (dst.cy - src.cy) if src_side in ("left", "right") else (dst.cx - src.cx)
+        dst_pref = (src.cy - dst.cy) if dst_side in ("left", "right") else (src.cx - dst.cx)
+        eff_src_off = self._claim_port_offset(src, src_side, src_offset, prefer_sign=1.0 if src_pref >= 0.0 else -1.0)
+        eff_dst_off = self._claim_port_offset(dst, dst_side, dst_offset, prefer_sign=1.0 if dst_pref >= 0.0 else -1.0)
+        x1, y1 = src.port(src_side, offset=eff_src_off)
+        x2, y2 = dst.port(dst_side, offset=eff_dst_off)
+
+        eff_elbow = elbow
+        if eff_elbow is None:
+            dx_a, dy_a = abs(x2 - x1), abs(y2 - y1)
+            if math.hypot(dx_a, dy_a) >= 20.0:
+                ang = math.degrees(math.atan2(dy_a, dx_a))
+                if (1.5 < ang < 18.0) or (72.0 < ang < 88.5):
+                    # Auto-spread changed one endpoint into a shallow accidental tilt -> route cleanly orthogonal
+                    if src_side in ("left", "right") and dst_side in ("left", "right") and dx_a >= 24.0:
+                        eff_elbow = "hvh"
+                    elif src_side in ("top", "bottom") and dst_side in ("top", "bottom") and dy_a >= 24.0:
+                        eff_elbow = "vhv"
+            if eff_elbow is None:
+                self.add_arrow_pts((x1, y1), (x2, y2), tier=tier, label=label, label_offset=label_offset, src_id=src.node_id, dst_id=dst.node_id)
+                return
+
         eff_tier, cfg = _resolve_arrow_tier(tier)
         col, sw, da = cfg["color"], cfg["width"], cfg["dash"]
         dash_attr = f' stroke-dasharray="{da}"' if da else ""
-        if elbow == "hv":
-            d = f"M {x1:.1f},{y1:.1f} L {x2:.1f},{y1:.1f} L {x2:.1f},{y2:.1f}"
-            lx, ly = (x1 + x2) / 2.0 + label_offset[0], y1 + label_offset[1]
+
+        pts: List[Tuple[float, float]]
+        if eff_elbow == "hvh" or (eff_elbow == "hv" and src_side in ("left", "right") and dst_side in ("left", "right") and abs(x2 - x1) >= 36.0 and abs(y2 - y1) >= 6.0):
+            rail_shift = max(-18.0, min(18.0, eff_dst_off * 0.8)) if abs(eff_dst_off) > 1e-6 else 0.0
+            lo_x, hi_x = min(x1, x2) + 14.0, max(x1, x2) - 14.0
+            xm = max(lo_x, min(hi_x, 0.5 * (x1 + x2) + rail_shift)) if hi_x > lo_x else 0.5 * (x1 + x2)
+            pts = [(x1, y1), (xm, y1), (xm, y2), (x2, y2)]
+        elif eff_elbow == "vhv" or (eff_elbow == "vh" and src_side in ("top", "bottom") and dst_side in ("top", "bottom") and abs(y2 - y1) >= 36.0 and abs(x2 - x1) >= 6.0):
+            rail_shift = max(-18.0, min(18.0, eff_dst_off * 0.8)) if abs(eff_dst_off) > 1e-6 else 0.0
+            lo_y, hi_y = min(y1, y2) + 14.0, max(y1, y2) - 14.0
+            ym = max(lo_y, min(hi_y, 0.5 * (y1 + y2) + rail_shift)) if hi_y > lo_y else 0.5 * (y1 + y2)
+            pts = [(x1, y1), (x1, ym), (x2, ym), (x2, y2)]
+        elif eff_elbow == "hv":
+            pts = [(x1, y1), (x2, y1), (x2, y2)] if abs(y2 - y1) >= 2.0 else [(x1, y1), (x2, y2)]
         else:
-            d = f"M {x1:.1f},{y1:.1f} L {x1:.1f},{y2:.1f} L {x2:.1f},{y2:.1f}"
-            lx, ly = x1 + label_offset[0], (y1 + y2) / 2.0 + label_offset[1]
+            pts = [(x1, y1), (x1, y2), (x2, y2)] if abs(x2 - x1) >= 2.0 else [(x1, y1), (x2, y2)]
+
+        # Apply border kiss-padding along final non-degenerate incoming segment
+        pa, pb = pts[-2], pts[-1]
+        last_len = math.hypot(pb[0] - pa[0], pb[1] - pa[1])
+        total_len = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts[:-1], pts[1:]))
+        pull = _kiss_pullback(total_len, cfg)
+        if pull > 0.0 and last_len > pull + 4.0:
+            ux, uy = (pb[0] - pa[0]) / last_len, (pb[1] - pa[1]) / last_len
+            pts[-1] = (pb[0] - ux * pull, pb[1] - uy * pull)
+
+        d = "M " + " L ".join(f"{px:.1f},{py:.1f}" for px, py in pts)
         path = f'<path d="{d}" fill="none" stroke="{col}" stroke-width="{sw:.1f}"{dash_attr} marker-end="url(#arrow_{eff_tier})"/>'
         self.arrows_svg.append(path)
         self.grouped_svg.append(path)
         lbl_fs = max(self._min_svg_px(), 15.5)
         if label:
+            # Prefer placing label on the cleanest longest segment away from node rims
+            best_seg = max(zip(pts[:-1], pts[1:]), key=lambda ab: math.hypot(ab[1][0] - ab[0][0], ab[1][1] - ab[0][1]))
+            lx, ly, eff_anc = self._place_arrow_label(best_seg[0], best_seg[1], label, label_offset, "middle", lbl_fs)
             lbl = (
-                f'<text x="{lx:.1f}" y="{ly:.1f}" text-anchor="middle" '
+                f'<text x="{lx:.1f}" y="{ly:.1f}" text-anchor="{eff_anc}" '
                 f'font-family="{self.sans_family}" font-size="{lbl_fs:.1f}" font-weight="700" '
                 f'fill="{col}" stroke="#FFFFFF" stroke-width="3.6" paint-order="stroke" '
                 f'data-role="arrow-label">{_format_svg_math_inline(label)}</text>'
             )
             self.labels_svg.append(lbl)
             self.grouped_svg.append(lbl)
-        self.edges.append({"src": src.node_id, "dst": dst.node_id, "x1": x1, "y1": y1, "x2": x2, "y2": y2,
+        self.edges.append({"src": src.node_id, "dst": dst.node_id, "x1": x1, "y1": y1, "x2": pts[-1][0], "y2": pts[-1][1],
                            "tier": eff_tier, "color": col, "width": sw, "dash": da, "label": label})
 
     def add_curved_arrow(self, p1: Tuple[float, float], p2: Tuple[float, float], ctrl: Tuple[float, float],
@@ -1409,23 +1710,34 @@ class MCMDiagramCanvas:
         eff_tier, cfg = _resolve_arrow_tier(tier)
         col, sw, da = cfg["color"], cfg["width"], cfg["dash"]
         dash_attr = f' stroke-dasharray="{da}"' if da else ""
-        path = f'<path d="M {p1[0]:.1f},{p1[1]:.1f} Q {ctrl[0]:.1f},{ctrl[1]:.1f} {p2[0]:.1f},{p2[1]:.1f}" fill="none" stroke="{col}" stroke-width="{sw:.1f}"{dash_attr} marker-end="url(#arrow_{eff_tier})"/>'
+        self._record_port_pt(src_id, p1)
+        self._record_port_pt(dst_id, p2)
+
+        ep2 = (float(p2[0]), float(p2[1]))
+        chord_len = math.hypot(ep2[0] - p1[0], ep2[1] - p1[1])
+        tdx, tdy = ep2[0] - ctrl[0], ep2[1] - ctrl[1]
+        tlen = math.hypot(tdx, tdy)
+        if chord_len >= 24.0 and tlen > 12.0:
+            pull = _kiss_pullback(chord_len, cfg)
+            ep2 = (ep2[0] - (tdx / tlen) * pull, ep2[1] - (tdy / tlen) * pull)
+
+        path = f'<path d="M {p1[0]:.1f},{p1[1]:.1f} Q {ctrl[0]:.1f},{ctrl[1]:.1f} {ep2[0]:.1f},{ep2[1]:.1f}" fill="none" stroke="{col}" stroke-width="{sw:.1f}"{dash_attr} marker-end="url(#arrow_{eff_tier})"/>'
         self.arrows_svg.append(path)
         self.grouped_svg.append(path)
         lbl_fs = max(self._min_svg_px(), 15.5)
         pol_fs = max(self._min_svg_px(), 18.0)
         # Exact quadratic Bezier midpoint & outward normal offset so labels NEVER sit on top of curve shafts
-        mx = 0.25 * p1[0] + 0.5 * ctrl[0] + 0.25 * p2[0]
-        my = 0.25 * p1[1] + 0.5 * ctrl[1] + 0.25 * p2[1]
-        chord_mx, chord_my = (p1[0] + p2[0]) / 2.0, (p1[1] + p2[1]) / 2.0
+        mx = 0.25 * p1[0] + 0.5 * ctrl[0] + 0.25 * ep2[0]
+        my = 0.25 * p1[1] + 0.5 * ctrl[1] + 0.25 * ep2[1]
+        chord_mx, chord_my = (p1[0] + ep2[0]) / 2.0, (p1[1] + ep2[1]) / 2.0
         ox, oy = mx - chord_mx, my - chord_my
         olen = math.hypot(ox, oy)
         if olen > 1.0:
             ux, uy = ox / olen, oy / olen
         else:
-            tx, ty = p2[0] - p1[0], p2[1] - p1[1]
-            tlen = max(1.0, math.hypot(tx, ty))
-            ux, uy = ty / tlen, -tx / tlen
+            tx, ty = ep2[0] - p1[0], ep2[1] - p1[1]
+            tlen_c = max(1.0, math.hypot(tx, ty))
+            ux, uy = ty / tlen_c, -tx / tlen_c
             if uy > 0.2:  # keep straight-line labels cleanly above the shaft
                 ux, uy = -ux, -uy
         if label:
@@ -1477,7 +1789,7 @@ class MCMDiagramCanvas:
             self.grouped_svg.append(pl)
         edge_lbl = f"{label} ({polarity})" if (label and polarity) else (label or polarity)
         self.edges.append({
-            "src": src_id, "dst": dst_id, "x1": p1[0], "y1": p1[1], "x2": p2[0], "y2": p2[1],
+            "src": src_id, "dst": dst_id, "x1": p1[0], "y1": p1[1], "x2": ep2[0], "y2": ep2[1],
             "tier": eff_tier, "color": col, "width": sw, "dash": da, "label": edge_lbl, "curved": True,
         })
 
@@ -1489,20 +1801,22 @@ class MCMDiagramCanvas:
         emitted_markers = set()
         for name, cfg in ARROW_TIERS.items():
             emitted_markers.add(name)
+            mw, mh, refx = cfg["mw"], cfg["mh"], cfg["refx"]
             defs.append(
-                f'<marker id="arrow_{name}" viewBox="0 0 10 10" refX="8.5" refY="5" '
-                f'markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse">'
-                f'<path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="{cfg["color"]}"/></marker>'
+                f'<marker id="arrow_{name}" viewBox="0 0 8.5 6.5" refX="{refx}" refY="3.25" '
+                f'markerWidth="{mw}" markerHeight="{mh}" markerUnits="userSpaceOnUse" orient="auto-start-reverse">'
+                f'<polygon points="0,0.6 8.2,3.25 0,5.9 1.6,3.25" fill="{cfg["color"]}"/></marker>'
             )
         for alias_tier in sorted(set(re.findall(r'marker-(?:end|start)="url\(#arrow_([A-Za-z0-9_-]+)\)"', body))):
             if alias_tier not in emitted_markers and alias_tier in ARROW_TIER_ALIASES:
                 canon = ARROW_TIER_ALIASES[alias_tier]
                 cfg = ARROW_TIERS[canon]
+                mw, mh, refx = cfg["mw"], cfg["mh"], cfg["refx"]
                 emitted_markers.add(alias_tier)
                 defs.append(
-                    f'<marker id="arrow_{alias_tier}" viewBox="0 0 10 10" refX="8.5" refY="5" '
-                    f'markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse">'
-                    f'<path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="{cfg["color"]}"/></marker>'
+                    f'<marker id="arrow_{alias_tier}" viewBox="0 0 8.5 6.5" refX="{refx}" refY="3.25" '
+                    f'markerWidth="{mw}" markerHeight="{mh}" markerUnits="userSpaceOnUse" orient="auto-start-reverse">'
+                    f'<polygon points="0,0.6 8.2,3.25 0,5.9 1.6,3.25" fill="{cfg["color"]}"/></marker>'
                 )
         defs.append('</defs>')
         return (
@@ -1531,94 +1845,96 @@ def build_track_a_workflow(
 ) -> MCMDiagramCanvas:
     """Track A 3-Stage Continuous-Pipeline Spine with interlocking chevrons and semantic shapes."""
     c = MCMDiagramCanvas(960, 510, track="A")
-    c.add_chevron_stage(16, 14, 222, 36, "Stage I: Setup", tone="primary", tip=14.0, first=True)
-    c.add_chevron_stage(232, 14, 496, 36, "Stage II: Governing Models", tone="primary", tip=14.0, first=False)
-    c.add_chevron_stage(722, 14, 222, 36, "Stage III: Audit", tone="secondary", tip=14.0, first=False)
+    c.add_chevron_stage(16, 14, 216, 36, "Stage I: Setup", tone="primary", tip=14.0, first=True)
+    c.add_chevron_stage(226, 14, 508, 36, "Stage II: Governing Models", tone="primary", tip=14.0, first=False)
+    c.add_chevron_stage(728, 14, 216, 36, "Stage III: Audit", tone="secondary", tip=14.0, first=False)
 
-    z_p = c.add_zone(16, 66, 210, 428, title="Data & Frame", dashed=(variant == 1), borderless=(variant == 2))
-    ic = c.add_icon_badge(121, 144, 20, setup_icon, setup_caption, caption_pos="top")
+    z_p = c.add_zone(16, 66, 204, 428, title="Data & Frame", dashed=(variant == 1), borderless=(variant == 2))
+    ic = c.add_icon_badge(118, 138, 19, setup_icon, setup_caption, caption_pos="top")
     p_nodes = [ic]
-    y_cur = 186
+    y_slots = (186, 290, 392)
     for idx, lines in enumerate(prep_steps[:3]):
+        yc = y_slots[idx]
         if idx == 0:
-            n = c.add_cylinder_3d(32, y_cur, 178, 76, lines, tone="neutral")
+            n = c.add_cylinder_3d(30, yc, 176, 74, lines, tone="neutral")
         elif idx == 1:
-            n = c.add_parallelogram(28, y_cur, 186, 68, lines, skew=14.0, tone="white")
+            n = c.add_parallelogram(26, yc, 184, 70, lines, skew=14.0, tone="white")
         else:
-            n = c.add_stadium(28, y_cur, 186, 66, lines, tone="primary", font_size=15.6)
+            n = c.add_stadium(26, yc, 184, 70, lines, tone="primary", font_size=15.6)
         if idx == 0:
-            c.add_arrow_pts((121, 164), n.port("top"), tier="substep", src_id=ic.node_id, dst_id=n.node_id)
+            c.add_arrow_pts((118, 157), n.port("top"), tier="substep", src_id=ic.node_id, dst_id=n.node_id)
         else:
             c.add_arrow(p_nodes[-1], n, "bottom", "top", tier="substep")
         p_nodes.append(n)
-        y_cur += 98
 
-    z_m1 = c.add_zone(254, 66, 468, 190, title=model1_title, fill=c.theme["secondary_tint"], dashed=True)
+    z_m1 = c.add_zone(248, 66, 480, 190, title=model1_title, fill=c.theme["secondary_tint"], dashed=True)
     m1_list = list(model1_items[:3])
     n1 = len(m1_list)
+    gap1 = 28.0
     if n1 == 3:
-        widths1 = [126.0, 150.0, 126.0]
+        widths1 = [126.0, 148.0, 126.0]
     else:
-        w1 = (434.0 - 16.0 * max(0, n1 - 1)) / max(1, n1)
+        w1 = (456.0 - gap1 * max(0, n1 - 1)) / max(1, n1)
         widths1 = [w1] * n1
     m1_nodes = []
-    cur_x = 271.0
+    cur_x = 260.0
     for i, lines in enumerate(m1_list):
         wi = widths1[i]
         is_focal = (n1 == 1) or (n1 == 2 and i == 1) or (n1 == 3 and i == 1)
         if is_focal:
             n = c.add_hexagon(cur_x + wi / 2.0, 174.0, wi, 122.0, lines, tone="primary", emphasis="focal")
         elif i == 0:
-            n = c.add_parallelogram(cur_x, 114.0, wi, 120.0, lines, skew=12.0, tone="white")
+            n = c.add_parallelogram(cur_x, 114.0, wi, 120.0, lines, skew=10.0, tone="white")
         else:
             n = c.add_node(cur_x, 114.0, wi, 120.0, lines, tone="white")
         m1_nodes.append(n)
         if i > 0:
             c.add_arrow(m1_nodes[i - 1], n, "right", "left", tier="normal")
-        cur_x += wi + 16.0
+        cur_x += wi + gap1
 
-    z_m2 = c.add_zone(254, 304, 468, 190, title=model2_title, fill=c.theme["primary_tint"], dashed=True)
+    z_m2 = c.add_zone(248, 304, 480, 190, title=model2_title, fill=c.theme["primary_tint"], dashed=True)
     m2_list = list(model2_items[:3])
     n2 = len(m2_list)
+    gap2 = 28.0
     if n2 == 3:
-        widths2 = [150.0, 126.0, 126.0]
+        widths2 = [148.0, 126.0, 126.0]
     else:
-        w2 = (434.0 - 16.0 * max(0, n2 - 1)) / max(1, n2)
+        w2 = (456.0 - gap2 * max(0, n2 - 1)) / max(1, n2)
         widths2 = [w2] * n2
     m2_nodes = []
-    cur_x = 271.0
+    cur_x = 260.0
     for i, lines in enumerate(m2_list):
         wi = widths2[i]
         if i == 0:
             n = c.add_hexagon(cur_x + wi / 2.0, 412.0, wi, 122.0, lines, tone="secondary", emphasis="focal")
         elif i == n2 - 1 and n2 >= 2:
-            n = c.add_parallelogram(cur_x, 352.0, wi, 120.0, lines, skew=12.0, tone="white")
+            n = c.add_parallelogram(cur_x, 352.0, wi, 120.0, lines, skew=10.0, tone="white")
         else:
             n = c.add_node(cur_x, 352.0, wi, 120.0, lines, tone="white")
         m2_nodes.append(n)
         if i > 0:
             c.add_arrow(m2_nodes[i - 1], n, "right", "left", tier="normal")
-        cur_x += wi + 16.0
+        cur_x += wi + gap2
 
-    c.add_arrow_pts((226, 160), (254, 160), tier="primary", src_id=z_p.node_id, dst_id=z_m1.node_id)
-    c.add_arrow_pts((226, 400), (254, 400), tier="normal", src_id=z_p.node_id, dst_id=z_m2.node_id)
+    c.add_arrow_pts((220, 160), (248, 160), tier="primary", src_id=z_p.node_id, dst_id=z_m1.node_id)
+    c.add_arrow_pts((220, 400), (248, 400), tier="normal", src_id=z_p.node_id, dst_id=z_m2.node_id)
     c.add_arrow_pts((488, 256), (488, 304), tier="primary", label=bridge_label, label_offset=(12, 5), label_anchor="start", src_id=z_m1.node_id, dst_id=z_m2.node_id)
 
-    z_s = c.add_zone(750, 66, 194, 428, title="Sensitivity", fill=c.theme["neutral_fill"], dashed=False, borderless=(variant == 2))
-    mc = c.add_micro_chart(764, 108, 166, 102, kind="curve", caption="Param Sweep")
+    z_s = c.add_zone(756, 66, 188, 428, title="Sensitivity", fill=c.theme["neutral_fill"], dashed=False, borderless=(variant == 2))
+    mc = c.add_micro_chart(768, 108, 164, 100, kind="curve", caption="Param Sweep")
     s_prev = mc
     ys = 240
     s_list = list(sens_items[:2])
     for idx, lines in enumerate(s_list):
         if idx == len(s_list) - 1:
-            sn = c.add_stadium(760, ys, 174, 92, lines, tone="secondary", font_size=15.6)
+            sn = c.add_stadium(764, ys, 172, 90, lines, tone="secondary", font_size=15.6)
         else:
-            sn = c.add_node(764, ys, 166, 98, lines, tone="white")
+            sn = c.add_node(768, ys, 164, 96, lines, tone="white")
         c.add_arrow(s_prev, sn, "bottom", "top", tier="normal")
         s_prev = sn
-        ys += 134
-    c.add_arrow_pts((722, 160), (750, 160), tier="normal", src_id=z_m1.node_id, dst_id=z_s.node_id)
-    c.add_arrow_pts((722, 400), (750, 400), tier="accent", src_id=z_m2.node_id, dst_id=z_s.node_id)
+        ys += 130
+    c.add_arrow_pts((728, 160), (756, 160), tier="normal", src_id=z_m1.node_id, dst_id=z_s.node_id)
+    c.add_arrow_pts((728, 400), (756, 400), tier="accent", src_id=z_m2.node_id, dst_id=z_s.node_id)
     return c
 
 
@@ -1655,7 +1971,7 @@ def build_track_b_workflow(
         c.add_arrow(n_top, n_bot, "bottom", "top", tier="normal")
         bottom_nodes.append(n_bot)
 
-    bus = c.add_hexagon(360.0, 366.0, 688.0, 46.0, [optimizer_label], tone="secondary", emphasis="focal", font_size=16.4, sans=True)
+    bus = c.add_hexagon(355.0, 366.0, 678.0, 46.0, [optimizer_label], tone="secondary", emphasis="focal", font_size=16.4, sans=True)
     for bn in bottom_nodes:
         bx = bn.cx
         c.add_arrow_pts((bx, bn.y + bn.h), (bx, bus.y), tier="primary", src_id=bn.node_id, dst_id=bus.node_id)
@@ -1665,9 +1981,9 @@ def build_track_b_workflow(
     ys = 100
     for idx, sl in enumerate(sens_lines[:3]):
         if idx == 1:
-            sn = c.add_parallelogram(736, ys, 198, 74, sl, skew=14.0, tone="white")
+            sn = c.add_parallelogram(736, ys, 198, 70, sl, skew=14.0, tone="white")
         else:
-            sn = c.add_node(740, ys, 190, 74, sl, tone="white")
+            sn = c.add_node(740, ys, 190, 70, sl, tone="white")
         if prev_s is not None:
             c.add_arrow(prev_s, sn, "bottom", "top", tier="substep")
         prev_s = sn
@@ -1701,41 +2017,41 @@ def build_track_c_workflow(
         prev_l = mc
         for idx, a_txt in enumerate(assumptions[:2]):
             if idx == 0:
-                an = c.add_parallelogram(26, 294 + idx * 108, 192, 86, a_txt.split("\n"), skew=14.0, tone="white", font_size=15.6)
+                an = c.add_parallelogram(26, 294 + idx * 108, 192, 80, a_txt.split("\n"), skew=14.0, tone="white", font_size=15.6)
             else:
-                an = c.add_node(30, 294 + idx * 108, 184, 86, a_txt.split("\n"), tone="white", font_size=15.6)
+                an = c.add_node(30, 294 + idx * 108, 184, 80, a_txt.split("\n"), tone="white", font_size=15.6)
             c.add_arrow(prev_l, an, "bottom", "top", tier="substep")
             prev_l = an
 
         z_t1 = c.add_zone(256, 14, 456, 236, title="Engine I: Prediction & Validation", fill=c.theme["secondary_tint"], dashed=True)
         t1_refs = []
-        w1 = (424.0 - 14.0 * 2) / 3.0
+        w1 = (432.0 - 26.0 * 2) / 3.0
         for i, lines in enumerate(task1_nodes[:3]):
-            nx = 272.0 + i * (w1 + 14.0)
+            nx = 268.0 + i * (w1 + 26.0)
             if i == 1:
-                n = c.add_hexagon(nx + w1 / 2.0, 104.0, w1, 96.0, lines, tone="primary", emphasis="focal")
+                n = c.add_hexagon(nx + w1 / 2.0, 103.0, w1, 94.0, lines, tone="primary", emphasis="focal")
             else:
-                n = c.add_node(nx, 56.0, w1, 96.0, lines, tone="white")
+                n = c.add_node(nx, 56.0, w1, 94.0, lines, tone="white")
             t1_refs.append(n)
             if i > 0:
                 c.add_arrow(t1_refs[i - 1], n, "right", "left", tier="normal")
-        b1 = c.add_node(272, 178, 424, 54, ["Model Bake-Off: RMSE, MAE, R^2 & 95% CI"], tone="secondary")
-        c.add_arrow_pts((t1_refs[-1].cx, 152), (t1_refs[-1].cx, 178), tier="primary", src_id=t1_refs[-1].node_id, dst_id=b1.node_id)
+        b1 = c.add_node(268, 180, 432, 54, ["Model Bake-Off: RMSE, MAE, R^2 & 95% CI"], tone="secondary")
+        c.add_arrow_pts((t1_refs[-1].cx, 150), (t1_refs[-1].cx, 180), tier="primary", src_id=t1_refs[-1].node_id, dst_id=b1.node_id)
 
         z_t2 = c.add_zone(256, 278, 456, 238, title="Engine II: Effect & Attribution", fill=c.theme["primary_tint"], dashed=True)
         t2_refs = []
-        w2 = (424.0 - 18.0) / 2.0
+        w2 = (432.0 - 30.0) / 2.0
         for i, lines in enumerate(task2_nodes[:2]):
-            nx = 272.0 + i * (w2 + 18.0)
+            nx = 268.0 + i * (w2 + 30.0)
             if i == 1:
-                n = c.add_hexagon(nx + w2 / 2.0, 368.0, w2, 96.0, lines, tone="secondary", emphasis="focal")
+                n = c.add_hexagon(nx + w2 / 2.0, 366.0, w2, 92.0, lines, tone="secondary", emphasis="focal")
             else:
-                n = c.add_parallelogram(nx, 320.0, w2, 96.0, lines, skew=14.0, tone="white")
+                n = c.add_parallelogram(nx, 320.0, w2, 92.0, lines, skew=14.0, tone="white")
             t2_refs.append(n)
         if len(t2_refs) == 2:
             c.add_arrow(t2_refs[0], t2_refs[1], "right", "left", tier="primary")
-        b2 = c.add_node(272, 442, 424, 56, ["Empirical Validation & Diagnostics"], tone="white")
-        c.add_arrow_pts((t2_refs[-1].cx, 416), (t2_refs[-1].cx, 442), tier="normal", src_id=t2_refs[-1].node_id, dst_id=b2.node_id)
+        b2 = c.add_node(268, 442, 432, 56, ["Empirical Validation & Diagnostics"], tone="white")
+        c.add_arrow_pts((t2_refs[-1].cx, 412), (t2_refs[-1].cx, 442), tier="normal", src_id=t2_refs[-1].node_id, dst_id=b2.node_id)
 
         c.add_arrow_pts((228, 132), (256, 132), tier="primary", src_id=z_l.node_id, dst_id=z_t1.node_id)
         c.add_arrow_pts((228, 396), (256, 396), tier="primary", src_id=z_l.node_id, dst_id=z_t2.node_id)
@@ -1756,43 +2072,42 @@ def build_track_c_workflow(
         c.add_ellipse(78 + i * 122, 96, 54, 42, a_txt.split("\n"), tone="white", font_size=15.6)
 
     z_e = c.add_zone(404, 14, 540, 140, title="Data Prep & Exploratory Diagnostics", fill=c.theme["secondary_tint"], dashed=False)
-    ds = c.add_cylinder_3d(418, 52, 136, 86, ["Raw Dataset", "Audit & Hygiene"], tone="neutral")
-    mc = c.add_micro_chart(574, 50, 176, 90, kind="bars", caption=eda_caption)
-    fe = c.add_parallelogram(770, 52, 162, 86, ["Feature Matrix", "Quality Filter"], skew=14.0, tone="white")
+    ds = c.add_cylinder_3d(416, 52, 134, 86, ["Raw Dataset", "Audit & Hygiene"], tone="neutral")
+    mc = c.add_micro_chart(578, 50, 164, 90, kind="bars", caption=eda_caption)
+    fe = c.add_parallelogram(768, 52, 164, 86, ["Feature Matrix", "Quality Filter"], skew=12.0, tone="white")
     c.add_arrow(ds, mc, "right", "left", tier="substep")
     c.add_arrow(mc, fe, "right", "left", tier="substep")
 
-    z_t1 = c.add_zone(16, 186, 514, 214, title="Task 1: Prediction & Uncertainty", fill=c.theme["primary_tint"], dashed=True)
+    z_t1 = c.add_zone(16, 186, 518, 214, title="Task 1: Prediction & Uncertainty", fill=c.theme["primary_tint"], dashed=True)
     t1_refs = []
     t1_list = list(task1_nodes[:3])
-    t1_widths = [142.0, 166.0, 142.0] if len(t1_list) == 3 else [152.0] * len(t1_list)
-    rx = 30.0
+    t1_widths = [138.0, 162.0, 138.0] if len(t1_list) == 3 else [148.0] * len(t1_list)
+    rx = 28.0
     for i, lines in enumerate(t1_list):
         wi = t1_widths[i]
         if i == 1:
-            n = c.add_hexagon(rx + wi / 2.0, 266.0, wi, 78.0, lines, tone="primary", emphasis="focal")
+            n = c.add_hexagon(rx + wi / 2.0, 261.0, wi, 76.0, lines, tone="primary", emphasis="focal")
         else:
-            n = c.add_node(rx, 228.0, wi, 76.0, lines, tone="white")
+            n = c.add_node(rx, 224.0, wi, 74.0, lines, tone="white")
         t1_refs.append(n)
         if i > 0:
             c.add_arrow(t1_refs[i - 1], n, "right", "left", tier="normal")
-        rx += wi + 18.0
-    bench = c.add_node(30, 328, 486, 56, ["Model Bake-Off: RMSE, MAE, R^2 & 95% CI"], tone="secondary")
-    c.add_arrow_pts((t1_refs[-1].cx, 304), (t1_refs[-1].cx, 328), tier="primary", src_id=t1_refs[-1].node_id, dst_id=bench.node_id)
+        rx += wi + 28.0
+    bench = c.add_node(28, 328, 494, 56, ["Model Bake-Off: RMSE, MAE, R^2 & 95% CI"], tone="secondary")
+    c.add_arrow_pts((t1_refs[-1].cx, 298), (t1_refs[-1].cx, 328), tier="primary", src_id=t1_refs[-1].node_id, dst_id=bench.node_id)
 
-    z_t2 = c.add_zone(552, 186, 392, 214, title="Task 2: Effect & Attribution", fill=c.theme["secondary_tint"], dashed=True)
+    z_t2 = c.add_zone(556, 186, 388, 214, title="Task 2: Effect & Attribution", fill=c.theme["secondary_tint"], dashed=True)
     t2_refs = []
     for i, lines in enumerate(task2_nodes[:2]):
-        tx = 568 + i * 188
         if i == 0:
-            n = c.add_parallelogram(tx - 4, 228, 176, 76, lines, skew=14.0, tone="white")
+            n = c.add_parallelogram(568, 224, 164, 74, lines, skew=12.0, tone="white")
         else:
-            n = c.add_hexagon(tx + 86.0, 266.0, 178.0, 78.0, lines, tone="primary", emphasis="focal")
+            n = c.add_hexagon(846.0, 261.0, 172.0, 76.0, lines, tone="primary", emphasis="focal")
         t2_refs.append(n)
     if len(t2_refs) == 2:
         c.add_arrow(t2_refs[0], t2_refs[1], "right", "left", tier="primary")
-    case_box = c.add_node(568, 328, 360, 56, ["Empirical Validation & Case Studies"], tone="white")
-    c.add_arrow_pts((t2_refs[-1].cx, 305), (t2_refs[-1].cx, 328), tier="normal", src_id=t2_refs[-1].node_id, dst_id=case_box.node_id)
+    case_box = c.add_node(568, 328, 364, 56, ["Empirical Validation & Case Studies"], tone="white")
+    c.add_arrow_pts((t2_refs[-1].cx, 299), (t2_refs[-1].cx, 328), tier="normal", src_id=t2_refs[-1].node_id, dst_id=case_box.node_id)
 
     c.add_arrow_pts((196, 154), (196, 186), tier="substep", src_id=z_a.node_id, dst_id=z_t1.node_id)
     c.add_arrow_pts((470, 154), (470, 186), tier="primary", src_id=z_e.node_id, dst_id=z_t1.node_id)
@@ -1871,8 +2186,8 @@ def build_track_d_workflow(
         z_refs.append(z)
         items = list(boxes[:2])
         nb = len(items)
-        pad_x = 18
-        gap_x = 28
+        pad_x = 16
+        gap_x = 32
         bw = (w - 2 * pad_x - gap_x * max(0, nb - 1)) / max(1, nb)
         nodes_stage = []
         for j, blines in enumerate(items):
@@ -1883,7 +2198,7 @@ def build_track_d_workflow(
             elif (idx == 0 and j == 1) or (idx == 1 and j == 0):
                 bn = c.add_parallelogram(bx, y + 60, bw, 130, blines, skew=14.0, tone="white")
             elif idx == 2 and j == 0:
-                bn = c.add_hexagon(bx + bw / 2.0, y + 125.0, bw + 6.0, 130.0, blines, tone="primary", emphasis="focal")
+                bn = c.add_hexagon(bx + bw / 2.0, y + 125.0, bw, 130.0, blines, tone="primary", emphasis="focal")
             elif idx == 3 and j == nb - 1:
                 bn = c.add_stadium(bx, y + 68, bw, 114, blines, tone="secondary", emphasis="focal")
             else:
@@ -1925,32 +2240,32 @@ def build_track_e_workflow(
                 n = c.add_node(30, 184 + idx * 146, 190, 112, lines, tone="white")
             c.add_arrow(prev, n, "bottom", "top", tier="substep")
             prev = n
-        z2 = c.add_zone(264, 16, 444, 232, title="2A. Coupled Dynamics Engine", fill=c.theme["secondary_tint"], dashed=True)
+        z2 = c.add_zone(264, 16, 444, 228, title="2A. Coupled Dynamics Engine", fill=c.theme["secondary_tint"], dashed=True)
         d_refs = []
-        w2 = (412.0 - 20.0) / 2.0
+        w2 = (412.0 - 30.0) / 2.0
         for i, lines in enumerate(dynamics_nodes[:2]):
-            nx = 280.0 + i * (w2 + 20.0)
+            nx = 280.0 + i * (w2 + 30.0)
             if i == 1:
-                n = c.add_hexagon(nx + w2 / 2.0, 144.0, w2, 164.0, lines, tone="primary", emphasis="focal")
+                n = c.add_hexagon(nx + w2 / 2.0, 142.0, w2, 160.0, lines, tone="primary", emphasis="focal")
             else:
-                n = c.add_node(nx, 62.0, w2, 164.0, lines, tone="white")
+                n = c.add_node(nx, 62.0, w2, 160.0, lines, tone="white")
             d_refs.append(n)
             if i > 0:
                 c.add_arrow(d_refs[i - 1], n, "right", "left", tier="normal")
-        z3 = c.add_zone(264, 272, 444, 232, title=scoring_title, fill=c.theme["primary_tint"], dashed=True)
+        z3 = c.add_zone(264, 274, 444, 230, title=scoring_title, fill=c.theme["primary_tint"], dashed=True)
         s_refs = []
         for i, lines in enumerate(scoring_nodes[:2]):
-            nx = 280.0 + i * (w2 + 20.0)
+            nx = 280.0 + i * (w2 + 30.0)
             if i == 1:
-                n = c.add_hexagon(nx + w2 / 2.0, 400.0, w2, 164.0, lines, tone="secondary", emphasis="focal")
+                n = c.add_hexagon(nx + w2 / 2.0, 400.0, w2, 160.0, lines, tone="secondary", emphasis="focal")
             else:
-                n = c.add_parallelogram(nx, 318.0, w2, 164.0, lines, skew=14.0, tone="white")
+                n = c.add_parallelogram(nx, 320.0, w2, 160.0, lines, skew=14.0, tone="white")
             s_refs.append(n)
             if i > 0:
                 c.add_arrow(s_refs[i - 1], n, "right", "left", tier="normal")
         c.add_arrow_pts((234, 132), (264, 132), tier="primary", src_id=z1.node_id, dst_id=z2.node_id)
         c.add_arrow_pts((234, 388), (264, 388), tier="primary", src_id=z1.node_id, dst_id=z3.node_id)
-        c.add_arrow_pts((486, 248), (486, 272), tier="substep", src_id=z2.node_id, dst_id=z3.node_id)
+        c.add_arrow_pts((486, 244), (486, 274), tier="substep", src_id=z2.node_id, dst_id=z3.node_id)
         z4 = c.add_zone(738, 16, 206, 488, title="3. Action & Audit", fill=c.theme["neutral_fill"], dashed=False)
         sc = c.add_node(752, 62, 178, 180, scenarios[0] if scenarios else ["Scenario &", "Bifurcation Sweep"], tone="white")
         br = c.add_stadium(748, 304, 186, 168, [brief_title] + list(scenarios[1][:2] if len(scenarios) > 1 else ["Phased Controls"]), tone="secondary", emphasis="focal")
@@ -1971,13 +2286,13 @@ def build_track_e_workflow(
     c.add_arrow(ds, d2, "right", "left", tier="substep")
     c.add_arrow(d2, d3, "right", "left", tier="substep")
 
-    z_dyn = c.add_zone(16, 182, 462, 204, title="Stage II-A: Coupled Dynamical System", fill=c.theme["secondary_tint"], dashed=True)
+    z_dyn = c.add_zone(16, 182, 460, 204, title="Stage II-A: Coupled Dynamical System", fill=c.theme["secondary_tint"], dashed=True)
     dn = []
     for i, lines in enumerate(dynamics_nodes[:2]):
         if i == 1:
-            n = c.add_hexagon(356.0, 297.0, 208.0, 138.0, lines, tone="primary", emphasis="focal")
+            n = c.add_hexagon(360.0, 297.0, 204.0, 138.0, lines, tone="primary", emphasis="focal")
         else:
-            n = c.add_node(32, 228, 204, 138, lines, tone="white")
+            n = c.add_node(30, 228, 194, 138, lines, tone="white")
         dn.append(n)
         if i > 0:
             c.add_arrow(dn[0], dn[1], "right", "left", tier="primary")
@@ -1986,16 +2301,16 @@ def build_track_e_workflow(
     sn = []
     for i, lines in enumerate(scoring_nodes[:2]):
         if i == 0:
-            n = c.add_parallelogram(520, 228, 198, 138, lines, skew=14.0, tone="white")
+            n = c.add_parallelogram(520, 228, 186, 138, lines, skew=14.0, tone="white")
         else:
-            n = c.add_hexagon(831.0, 297.0, 196.0, 138.0, lines, tone="secondary", emphasis="focal")
+            n = c.add_hexagon(833.0, 297.0, 194.0, 138.0, lines, tone="secondary", emphasis="focal")
         sn.append(n)
         if i > 0:
             c.add_arrow(sn[0], sn[1], "right", "left", tier="primary")
 
     c.add_arrow_pts((248, 148), (248, 182), tier="primary", src_id=z_top.node_id, dst_id=z_dyn.node_id)
     c.add_arrow_pts((724, 148), (724, 182), tier="primary", src_id=z_top.node_id, dst_id=z_sc.node_id)
-    c.add_arrow_pts((478, 284), (506, 284), tier="normal", src_id=z_dyn.node_id, dst_id=z_sc.node_id)
+    c.add_arrow_pts((476, 284), (506, 284), tier="normal", src_id=z_dyn.node_id, dst_id=z_sc.node_id)
 
     sc_box = c.add_node(16, 422, 444, 82, scenarios[0] if scenarios else ["Sensitivity & Bifurcation Audit", "Tipping-Point & Regime Sweep"], tone="neutral")
     br_box = c.add_stadium(492, 422, 452, 82, [brief_title] + list(scenarios[1][:2] if len(scenarios) > 1 else ["Phased Sustainable Strategy"]), tone="secondary", emphasis="focal")
@@ -2056,13 +2371,13 @@ def build_track_f_workflow(
     c.add_arrow(ds, d2, "right", "left", tier="substep")
     c.add_arrow(d2, mc, "right", "left", tier="substep")
 
-    z_c = c.add_zone(16, 182, 468, 204, title="Stage II-A: Causal & Econometric Evaluation", fill=c.theme["secondary_tint"], dashed=True)
+    z_c = c.add_zone(16, 182, 464, 204, title="Stage II-A: Causal & Econometric Evaluation", fill=c.theme["secondary_tint"], dashed=True)
     cn = []
     for i, lines in enumerate(causal_nodes[:2]):
         if i == 1:
-            n = c.add_hexagon(360.0, 297.0, 210.0, 138.0, lines, tone="primary", emphasis="focal")
+            n = c.add_hexagon(363.0, 297.0, 206.0, 138.0, lines, tone="primary", emphasis="focal")
         else:
-            n = c.add_node(32, 228, 208, 138, lines, tone="white")
+            n = c.add_node(30, 228, 196, 138, lines, tone="white")
         cn.append(n)
         if i > 0:
             c.add_arrow(cn[0], cn[1], "right", "left", tier="primary")
@@ -2071,16 +2386,16 @@ def build_track_f_workflow(
     rn = []
     for i, lines in enumerate(roadmap_nodes[:2]):
         if i == 0:
-            n = c.add_parallelogram(526, 228, 196, 138, lines, skew=14.0, tone="white")
+            n = c.add_parallelogram(526, 228, 184, 138, lines, skew=14.0, tone="white")
         else:
-            n = c.add_hexagon(832.0, 297.0, 194.0, 138.0, lines, tone="secondary", emphasis="focal")
+            n = c.add_hexagon(834.0, 297.0, 192.0, 138.0, lines, tone="secondary", emphasis="focal")
         rn.append(n)
         if i > 0:
             c.add_arrow(rn[0], rn[1], "right", "left", tier="primary")
 
     c.add_arrow_pts((250, 148), (250, 182), tier="primary", src_id=z_d.node_id, dst_id=z_c.node_id)
     c.add_arrow_pts((728, 148), (728, 182), tier="primary", src_id=z_d.node_id, dst_id=z_r.node_id)
-    c.add_arrow_pts((484, 284), (512, 284), tier="normal", src_id=z_c.node_id, dst_id=z_r.node_id)
+    c.add_arrow_pts((480, 284), (512, 284), tier="normal", src_id=z_c.node_id, dst_id=z_r.node_id)
 
     sens = c.add_node(16, 422, 444, 82, ["Robustness & Shock Audit", "Placebo, Sensitivity & Regime Stress"], tone="neutral")
     memo = c.add_stadium(492, 422, 452, 82, [memo_title, "Prioritized Targets, Budget & Phased Rollout"], tone="primary", emphasis="focal")

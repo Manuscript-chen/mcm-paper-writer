@@ -2,19 +2,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="520" viewBox="0 0 960 520">
 <rect width="960" height="520" fill="#FFFFFF"/>
 <defs>
-<marker id="arrow_primary" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#141D26"/></marker>
-<marker id="arrow_accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#7E4A3E"/></marker>
-<marker id="arrow_normal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#374754"/></marker>
-<marker id="arrow_substep" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#5C6B78"/></marker>
-<marker id="arrow_feedback" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse"><path d="M 0,1.2 L 9.2,5 L 0,8.8 z" fill="#74828E"/></marker>
+<marker id="arrow_primary" viewBox="0 0 8.5 6.5" refX="4.4" refY="3.25" markerWidth="9.4" markerHeight="7.2" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><polygon points="0,0.6 8.2,3.25 0,5.9 1.6,3.25" fill="#141D26"/></marker>
+<marker id="arrow_accent" viewBox="0 0 8.5 6.5" refX="4.6" refY="3.25" markerWidth="9.0" markerHeight="6.9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><polygon points="0,0.6 8.2,3.25 0,5.9 1.6,3.25" fill="#7E4A3E"/></marker>
+<marker id="arrow_normal" viewBox="0 0 8.5 6.5" refX="5.0" refY="3.25" markerWidth="8.5" markerHeight="6.5" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><polygon points="0,0.6 8.2,3.25 0,5.9 1.6,3.25" fill="#374754"/></marker>
+<marker id="arrow_substep" viewBox="0 0 8.5 6.5" refX="5.2" refY="3.25" markerWidth="8.2" markerHeight="6.3" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><polygon points="0,0.6 8.2,3.25 0,5.9 1.6,3.25" fill="#5C6B78"/></marker>
+<marker id="arrow_feedback" viewBox="0 0 8.5 6.5" refX="5.2" refY="3.25" markerWidth="8.2" markerHeight="6.3" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><polygon points="0,0.6 8.2,3.25 0,5.9 1.6,3.25" fill="#74828E"/></marker>
 </defs>
 <g id="zone_1" data-kind="zone">
 <rect x="16.0" y="14.0" width="928.0" height="134.0" rx="4" fill="#F4F6FA" stroke="#6B7682" stroke-width="1.3"/>
 <text x="480.0" y="38.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.8" font-weight="700" fill="#1B365D" data-role="zone">Stage I: Cross-Jurisdiction Empirical Diagnosis</text>
 </g>
 <g id="zone_5" data-kind="zone">
-<rect x="16.0" y="182.0" width="468.0" height="204.0" rx="4" fill="#F5F9FC" stroke="#6B7682" stroke-width="1.3" stroke-dasharray="6,4"/>
-<text x="250.0" y="206.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.8" font-weight="700" fill="#1B365D" data-role="zone">Stage II-A: Causal &amp; Econometric Evaluation</text>
+<rect x="16.0" y="182.0" width="464.0" height="204.0" rx="4" fill="#F5F9FC" stroke="#6B7682" stroke-width="1.3" stroke-dasharray="6,4"/>
+<text x="248.0" y="206.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16.8" font-weight="700" fill="#1B365D" data-role="zone">Stage II-A: Causal &amp; Econometric Evaluation</text>
 </g>
 <g id="zone_8" data-kind="zone">
 <rect x="512.0" y="182.0" width="432.0" height="204.0" rx="4" fill="#F4F6FA" stroke="#6B7682" stroke-width="1.3" stroke-dasharray="6,4"/>
@@ -33,35 +33,35 @@
 <rect x="782.6" y="99.8" width="29.7" height="16.2" fill="#3A6B8C" data-role="graphic"/>
 <rect x="824.9" y="106.1" width="29.7" height="9.9" fill="#3A6B8C" data-role="graphic"/>
 <rect x="867.1" y="110.2" width="29.7" height="5.8" fill="#3A6B8C" data-role="graphic"/>
-<rect x="32.0" y="228.0" width="208.0" height="138.0" rx="3.0" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.4"/>
-<g id="hex_7" data-kind="hexagon"><polygon points="288.6,228.0 431.4,228.0 465.0,297.0 431.4,366.0 288.6,366.0 255.0,297.0" fill="#DCE4F0" stroke="#1B365D" stroke-width="2.2"/></g>
-<g id="para_9" data-kind="parallelogram"><polygon points="540.0,228.0 722.0,228.0 708.0,366.0 526.0,366.0" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.5"/></g>
-<g id="hex_10" data-kind="hexagon"><polygon points="766.0,228.0 898.0,228.0 929.0,297.0 898.0,366.0 766.0,366.0 735.0,297.0" fill="#DFECF4" stroke="#3A6B8C" stroke-width="2.2"/></g>
+<rect x="30.0" y="228.0" width="196.0" height="138.0" rx="3.0" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.4"/>
+<g id="hex_7" data-kind="hexagon"><polygon points="293.0,228.0 433.0,228.0 466.0,297.0 433.0,366.0 293.0,366.0 260.0,297.0" fill="#DCE4F0" stroke="#1B365D" stroke-width="2.2"/></g>
+<g id="para_9" data-kind="parallelogram"><polygon points="540.0,228.0 710.0,228.0 696.0,366.0 526.0,366.0" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.5"/></g>
+<g id="hex_10" data-kind="hexagon"><polygon points="768.7,228.0 899.3,228.0 930.0,297.0 899.3,366.0 768.7,366.0 738.0,297.0" fill="#DFECF4" stroke="#3A6B8C" stroke-width="2.2"/></g>
 <rect x="16.0" y="422.0" width="444.0" height="82.0" rx="3.0" fill="#ECEEF1" stroke="#5A6570" stroke-width="1.4"/>
 <g id="stad_12" data-kind="stadium"><path d="M 533.0,422.0 L 903.0,422.0 A 41.0,41.0 0 0,1 903.0,504.0 L 533.0,504.0 A 41.0,41.0 0 0,1 533.0,422.0 Z" fill="#DCE4F0" stroke="#1B365D" stroke-width="2.2"/></g>
-<path d="M 292.0,93.0 L 334.0,93.0" fill="none" stroke="#5C6B78" stroke-width="1.5" marker-end="url(#arrow_substep)"/>
-<path d="M 598.0,93.0 L 640.0,93.0" fill="none" stroke="#5C6B78" stroke-width="1.5" marker-end="url(#arrow_substep)"/>
-<path d="M 240.0,297.0 L 255.0,297.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
-<path d="M 715.0,297.0 L 735.0,297.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
-<path d="M 250.0,148.0 L 250.0,182.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
-<path d="M 728.0,148.0 L 728.0,182.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
-<path d="M 484.0,284.0 L 512.0,284.0" fill="none" stroke="#374754" stroke-width="1.9" marker-end="url(#arrow_normal)"/>
-<path d="M 238.0,386.0 L 238.0,422.0" fill="none" stroke="#374754" stroke-width="1.9" marker-end="url(#arrow_normal)"/>
-<path d="M 728.0,386.0 L 728.0,422.0" fill="none" stroke="#141D26" stroke-width="2.8" marker-end="url(#arrow_primary)"/>
-<path d="M 460.0,463.0 L 492.0,463.0" fill="none" stroke="#7E4A3E" stroke-width="2.5" marker-end="url(#arrow_accent)"/>
+<path d="M 292.0,93.0 L 329.3,93.0" fill="none" stroke="#5C6B78" stroke-width="1.5" marker-end="url(#arrow_substep)"/>
+<path d="M 598.0,93.0 L 635.3,93.0" fill="none" stroke="#5C6B78" stroke-width="1.5" marker-end="url(#arrow_substep)"/>
+<path d="M 226.0,297.0 L 254.0,297.0" fill="none" stroke="#141D26" stroke-width="2.5" marker-end="url(#arrow_primary)"/>
+<path d="M 703.0,297.0 L 732.0,297.0" fill="none" stroke="#141D26" stroke-width="2.5" marker-end="url(#arrow_primary)"/>
+<path d="M 250.0,148.0 L 250.0,176.0" fill="none" stroke="#141D26" stroke-width="2.5" marker-end="url(#arrow_primary)"/>
+<path d="M 728.0,148.0 L 728.0,176.0" fill="none" stroke="#141D26" stroke-width="2.5" marker-end="url(#arrow_primary)"/>
+<path d="M 480.0,284.0 L 507.0,284.0" fill="none" stroke="#374754" stroke-width="1.8" marker-end="url(#arrow_normal)"/>
+<path d="M 238.0,386.0 L 238.0,417.0" fill="none" stroke="#374754" stroke-width="1.8" marker-end="url(#arrow_normal)"/>
+<path d="M 728.0,386.0 L 728.0,416.0" fill="none" stroke="#141D26" stroke-width="2.5" marker-end="url(#arrow_primary)"/>
+<path d="M 460.0,463.0 L 486.4,463.0" fill="none" stroke="#7E4A3E" stroke-width="2.2" marker-end="url(#arrow_accent)"/>
 <text x="162.0" y="95.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="700" fill="#141C24" data-role="node">Cross-Jurisdiction</text>
 <text x="162.0" y="115.0" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Panel &amp; Trade Flows</text>
 <text x="466.0" y="88.6" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="700" fill="#141C24" data-role="node">Typology Clustering</text>
 <text x="466.0" y="108.2" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">&amp; Readiness Scoring</text>
 <text x="784.0" y="130.0" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15.8" font-weight="700" fill="#1B365D">Regional Disparity Profile</text>
-<text x="136.0" y="292.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Staggered DID</text>
-<text x="136.0" y="312.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Parallel Trend Check</text>
-<text x="360.0" y="292.6" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="700" fill="#141C24" data-role="node">Synthetic Control</text>
-<text x="360.0" y="312.2" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Policy Effect</text>
-<text x="624.0" y="292.6" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="700" fill="#141C24" data-role="node">Incentive Mechanism</text>
-<text x="624.0" y="312.2" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Budget Allocation</text>
-<text x="832.0" y="292.6" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="700" fill="#141C24" data-role="node">Phased Governance</text>
-<text x="832.0" y="312.2" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Enforcement Core</text>
+<text x="128.0" y="292.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Staggered DID</text>
+<text x="128.0" y="312.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Parallel Trend Check</text>
+<text x="363.0" y="292.6" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="700" fill="#141C24" data-role="node">Synthetic Control</text>
+<text x="363.0" y="312.2" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Policy Effect</text>
+<text x="618.0" y="292.6" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="700" fill="#141C24" data-role="node">Incentive Mechanism</text>
+<text x="618.0" y="312.2" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Budget Allocation</text>
+<text x="834.0" y="292.6" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="700" fill="#141C24" data-role="node">Phased Governance</text>
+<text x="834.0" y="312.2" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Enforcement Core</text>
 <text x="238.0" y="458.4" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.4" font-weight="700" fill="#141C24" data-role="node">Robustness &amp; Shock Audit</text>
 <text x="238.0" y="478.7" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="15.8" font-weight="400" fill="#141C24" data-role="node">Placebo, Sensitivity &amp; Regime Stress</text>
 <text x="718.0" y="458.5" text-anchor="middle" font-family="Times New Roman, Georgia, serif" font-size="16.0" font-weight="700" fill="#141C24" data-role="node">Executive Policy Memorandum</text>

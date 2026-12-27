@@ -29,6 +29,192 @@ import numpy as np
 from mcm_mpl_kit import apply_mcm_style, get_palette, save_mcm_figure
 
 
+# Module-level registry of most recent scene layout reports (preserves Tuple[str, str] return API)
+LAST_LAYOUT_REPORT: Dict[str, object] = {}
+_LAST_LAYOUT_REPORTS: Dict[str, Dict[str, object]] = {}
+
+
+def get_last_layout_report(out_png: Optional[str] = None) -> Dict[str, object]:
+    """Return the layout verification report for the last saved 3D scene (or a specific path)."""
+    if out_png is not None:
+        key = str(out_png)
+        if key in _LAST_LAYOUT_REPORTS:
+            return dict(_LAST_LAYOUT_REPORTS[key])
+    return dict(LAST_LAYOUT_REPORT)
+
+
+# ---------------------------------------------------------------------------
+# Exact 2D Computational Geometry Helpers (Crossing & Separation Verification)
+# ---------------------------------------------------------------------------
+def _orient_2d(a: Tuple[float, float], b: Tuple[float, float], c: Tuple[float, float]) -> float:
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def _on_segment_2d(
+    a: Tuple[float, float], b: Tuple[float, float], p: Tuple[float, float], eps: float = 1e-9
+) -> bool:
+    return (
+        min(a[0], b[0]) - eps <= p[0] <= max(a[0], b[0]) + eps
+        and min(a[1], b[1]) - eps <= p[1] <= max(a[1], b[1]) + eps
+    )
+
+
+def _segments_intersect(
+    p1: Tuple[float, float],
+    p2: Tuple[float, float],
+    q1: Tuple[float, float],
+    q2: Tuple[float, float],
+    eps: float = 1e-9,
+) -> bool:
+    """Exact 2D closed segment-segment intersection test (handles collinear overlaps)."""
+    # Bounding box quick reject
+    if (
+        max(p1[0], p2[0]) < min(q1[0], q2[0]) - eps
+        or max(q1[0], q2[0]) < min(p1[0], p2[0]) - eps
+        or max(p1[1], p2[1]) < min(q1[1], q2[1]) - eps
+        or max(q1[1], q2[1]) < min(p1[1], p2[1]) - eps
+    ):
+        return False
+
+    o1 = _orient_2d(p1, p2, q1)
+    o2 = _orient_2d(p1, p2, q2)
+    o3 = _orient_2d(q1, q2, p1)
+    o4 = _orient_2d(q1, q2, p2)
+
+    if ((o1 > eps and o2 < -eps) or (o1 < -eps and o2 > eps)) and (
+        (o3 > eps and o4 < -eps) or (o3 < -eps and o4 > eps)
+    ):
+        return True
+    if abs(o1) <= eps and _on_segment_2d(p1, p2, q1, eps):
+        return True
+    if abs(o2) <= eps and _on_segment_2d(p1, p2, q2, eps):
+        return True
+    if abs(o3) <= eps and _on_segment_2d(q1, q2, p1, eps):
+        return True
+    if abs(o4) <= eps and _on_segment_2d(q1, q2, p2, eps):
+        return True
+    return False
+
+
+def _polyline_intersects_polyline(
+    poly_a: Sequence[Tuple[float, float]],
+    poly_b: Sequence[Tuple[float, float]],
+    eps: float = 1e-9,
+) -> bool:
+    """Check whether any segment of polyline A intersects any segment of polyline B."""
+    for i in range(len(poly_a) - 1):
+        for j in range(len(poly_b) - 1):
+            if _segments_intersect(poly_a[i], poly_a[i + 1], poly_b[j], poly_b[j + 1], eps=eps):
+                return True
+    return False
+
+
+def _dist_pt_to_seg_2d(
+    px: float, py: float, x1: float, y1: float, x2: float, y2: float
+) -> float:
+    """Euclidean distance from 2D point (px, py) to segment [(x1, y1), (x2, y2)]."""
+    dx = x2 - x1
+    dy = y2 - y1
+    seg_sq = dx * dx + dy * dy
+    if seg_sq < 1e-12:
+        return math.hypot(px - x1, py - y1)
+    t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / seg_sq))
+    return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+
+
+def _boxes_overlap_2d(
+    b1: Tuple[float, float, float, float],
+    b2: Tuple[float, float, float, float],
+    pad: float = 0.004,
+) -> bool:
+    """Test whether two 2D bounding boxes (x0, y0, x1, y1) overlap with safety pad."""
+    return not (
+        b1[2] + pad <= b2[0]
+        or b2[2] + pad <= b1[0]
+        or b1[3] + pad <= b2[1]
+        or b2[3] + pad <= b1[1]
+    )
+
+
+def _isotonic_separate_1d(
+    targets: Sequence[float],
+    min_gaps: Sequence[float],
+    y_min: float = 0.08,
+    y_max: float = 0.87,
+    forbidden_bands: Optional[Sequence[Tuple[float, float]]] = None,
+) -> List[float]:
+    """Minimal-shift monotonic 1D label spacing preserving horizontal alignment whenever free.
+
+    Given ascending anchor y-coordinates `targets` and required minimum adjacent separations
+    `min_gaps[i]` between item i and item i+1, solves for y positions minimizing sum (y_i - t_i)^2
+    subject to y_{i+1} - y_i >= min_gaps[i], y_i in [y_min, y_max], and outside forbidden bands.
+    """
+    n = len(targets)
+    if n == 0:
+        return []
+    ys = [float(np.clip(t, y_min, y_max)) for t in targets]
+    bands = list(forbidden_bands or [])
+
+    # 1. Exact Pool-Adjacent-Violators (PAVA) with variable gaps for L2-optimal separation
+    # Transform y'_i = y_i - offset_i where offset_i = sum_{k<i} min_gaps[k]; then y'_{i+1} >= y'_i
+    offsets = [0.0] * n
+    for i in range(1, n):
+        offsets[i] = offsets[i - 1] + float(min_gaps[i - 1])
+    shifted = [targets[i] - offsets[i] for i in range(n)]
+
+    # Each block is [start_idx, end_idx, sum_val, count]
+    blocks: List[List[float]] = []
+    for i, val in enumerate(shifted):
+        blocks.append([i, i, float(val), 1.0])
+        while len(blocks) >= 2 and (blocks[-2][2] / blocks[-2][3]) > (blocks[-1][2] / blocks[-1][3]):
+            b_hi = blocks.pop()
+            b_lo = blocks[-1]
+            b_lo[1] = b_hi[1]
+            b_lo[2] += b_hi[2]
+            b_lo[3] += b_hi[3]
+
+    for b in blocks:
+        mean_v = b[2] / b[3]
+        for idx in range(int(b[0]), int(b[1]) + 1):
+            ys[idx] = mean_v + offsets[idx]
+
+    # 2. Clamp to [y_min, y_max] and gently push clear of any same-side forbidden obstacle bands
+    for _ in range(28):
+        # Push out of forbidden bands (e.g. force-vector labels on same side)
+        for i in range(n):
+            for lo_b, hi_b in bands:
+                if lo_b < ys[i] < hi_b:
+                    if abs(ys[i] - lo_b) <= abs(hi_b - ys[i]):
+                        ys[i] = lo_b
+                    else:
+                        ys[i] = hi_b
+        # Forward pass: enforce minimum spacing upward
+        ys[0] = max(y_min, ys[0])
+        for i in range(n - 1):
+            req = ys[i] + float(min_gaps[i])
+            if ys[i + 1] < req:
+                ys[i + 1] = req
+        # Backward pass: enforce upper bound downward
+        ys[-1] = min(y_max, ys[-1])
+        for i in range(n - 2, -1, -1):
+            lim = ys[i + 1] - float(min_gaps[i])
+            if ys[i] > lim:
+                ys[i] = lim
+        ys[0] = max(y_min, ys[0])
+
+    # 3. Snap back to exact anchor y if within 0.018 and snapping keeps full separation + clear of bands
+    for i in range(n):
+        t_i = float(targets[i])
+        if y_min <= t_i <= y_max and abs(ys[i] - t_i) <= 0.018:
+            ok_lo = (i == 0) or (t_i - ys[i - 1] >= float(min_gaps[i - 1]) - 1e-4)
+            ok_hi = (i == n - 1) or (ys[i + 1] - t_i >= float(min_gaps[i]) - 1e-4)
+            ok_band = all(not (lo_b < t_i < hi_b) for lo_b, hi_b in bands)
+            if ok_lo and ok_hi and ok_band:
+                ys[i] = t_i
+
+    return ys
+
+
 # ---------------------------------------------------------------------------
 # Strictly Non-Neon Matte Thermal Colormap (Monotonic Grayscale Luminance)
 # ---------------------------------------------------------------------------
@@ -305,6 +491,7 @@ class Scene3DBuilder:
         bg_color: str = "#FFFFFF",
         axes_rect: Optional[Tuple[float, float, float, float]] = None,
         zoom: float = 1.0,
+        min_arrow_sep: float = 0.048,
     ) -> None:
         _register_scene3d_colormaps()
         self.track = track
@@ -314,6 +501,7 @@ class Scene3DBuilder:
         self.show_axes = bool(show_axes)
         self.bg_color = bg_color
         self.zoom = float(zoom)
+        self.min_arrow_sep = float(min_arrow_sep)
 
         self.fig = plt.figure(figsize=figsize, facecolor=bg_color)
         rect = axes_rect if axes_rect is not None else (0.02, 0.03, 0.84, 0.88)
@@ -359,9 +547,21 @@ class Scene3DBuilder:
 
         # Deferred contour/edge lines on solids, motion overlays, and 2D projected callouts
         self._solid_lines: List[Tuple[np.ndarray, str, float, float, str, int]] = []
+        self._rim_segs_3d: List[Tuple[np.ndarray, np.ndarray]] = []
         self._front_polys: List[Tuple[List[np.ndarray], List[Tuple[float, float, float, float]], int]] = []
+        self._pending_stream_cones: List[Dict[str, object]] = []
+        self._force_vectors_3d: List[Dict[str, object]] = []
+        self._stream_pts_3d: List[np.ndarray] = []
         self._callouts: List[Dict[str, object]] = []
         self._vector_labels: List[Tuple[Tuple[float, float, float], str, str, float]] = []
+        self._cbar_rects: List[Tuple[float, float, float, float]] = []
+        self._title_y: float = 0.96
+
+        # Runtime 2D projection & implicit layout verification trackers
+        self._placed_arrows_2d: List[Dict[str, object]] = []
+        self._skipped_arrows: int = 0
+        self._slid_arrows: int = 0
+        self.layout_report: Dict[str, object] = {}
 
         # Scene bounding-box tracker
         self._bounds: Optional[List[float]] = None  # [xmin, xmax, ymin, ymax, zmin, zmax]
@@ -405,6 +605,7 @@ class Scene3DBuilder:
 
     def set_title(self, title: str, y: float = 0.96, fontsize: float = 11.4, color: Optional[str] = None) -> None:
         """Place a clean centered publication title above the 3D scene."""
+        self._title_y = float(y)
         self.fig.suptitle(
             title,
             y=y,
@@ -423,6 +624,7 @@ class Scene3DBuilder:
         ticks: Optional[Sequence[float]] = None,
     ) -> plt.Axes:
         """Attach a crisp matte scalar colorbar alongside the 3D scene."""
+        self._cbar_rects.append((float(rect[0]), float(rect[1]), float(rect[2]), float(rect[3])))
         cax = self.fig.add_axes(list(rect))
         sm = plt.cm.ScalarMappable(cmap=plt.get_cmap(cmap_name), norm=Normalize(vmin=vmin, vmax=vmax))
         sm.set_array([])
@@ -680,6 +882,8 @@ class Scene3DBuilder:
                         [cx + ri * math.cos(ang), cy + ri * math.sin(ang), float(z_min)],
                     ], dtype=float)
                     self._solid_lines.append((border, "#334155", 0.95, 0.85, "-", 6))
+                    for bi in range(len(border) - 1):
+                        self._rim_segs_3d.append((border[bi], border[bi + 1]))
 
     def add_cutaway_revolved_shell(
         self,
@@ -754,6 +958,8 @@ class Scene3DBuilder:
                     pts_out = np.column_stack([cx + ro * math.cos(ang), cy + ro * math.sin(ang), zp])[::-1]
                     border = np.vstack([pts_in, pts_out, pts_in[:1]])
                     self._solid_lines.append((border, "#334155", 0.95, 0.85, "-", 6))
+                    for bi in range(len(border) - 1):
+                        self._rim_segs_3d.append((border[bi], border[bi + 1]))
 
     # -----------------------------------------------------------------------
     # Primitive 3: 3D Swept Cambered Airfoil Wing / Tailplane / Blade
@@ -950,9 +1156,15 @@ class Scene3DBuilder:
             return
         self._register_points(xa, ya, za)
         pts = np.column_stack([xa, ya, za])
+        # Subsample points for 2D silhouette tracking so callouts never collide with streamlines
+        stride = max(1, len(pts) // 24)
+        self._stream_pts_3d.append(pts[::stride])
 
         if halo:
-            self.ax.plot(xa, ya, za, color="#FFFFFF", lw=lw + 1.8, alpha=0.82, zorder=zorder - 0.3)
+            self.ax.plot(
+                xa, ya, za, color="#FFFFFF", lw=lw + 1.5, alpha=0.76,
+                solid_capstyle="round", zorder=zorder - 0.3,
+            )
 
         cm_obj = plt.get_cmap(cmap)
         norm = None
@@ -973,7 +1185,7 @@ class Scene3DBuilder:
             va = None
             self.ax.plot(xa, ya, za, color=color, lw=lw, alpha=alpha, zorder=zorder)
 
-        # Arc-length parameterized solid 3D conical arrowheads
+        # Defer 3D cone placement until finalize() when 3D->2D projection is exact for de-overlapping
         deltas = np.diff(pts, axis=0)
         seg_lens = np.linalg.norm(deltas, axis=1)
         cum = np.concatenate([[0.0], np.cumsum(seg_lens)])
@@ -981,32 +1193,22 @@ class Scene3DBuilder:
         if total_len < 1e-6 or not arrow_fracs:
             return
 
-        cone_verts: List[np.ndarray] = []
-        cone_fcs: List[Tuple[float, float, float, float]] = []
         for frac in arrow_fracs:
-            target = float(np.clip(frac, 0.04, 0.98)) * total_len
-            idx = int(np.searchsorted(cum, target))
-            idx = max(1, min(idx, len(pts) - 1))
-            t_seg = (target - cum[idx - 1]) / max(cum[idx] - cum[idx - 1], 1e-9)
-            p_pos = pts[idx - 1] + t_seg * (pts[idx] - pts[idx - 1])
-            i_prev = max(0, idx - 2)
-            i_next = min(len(pts) - 1, idx + 1)
-            tang = _unit_vec(pts[i_next] - pts[i_prev])
-            tip = p_pos + 0.45 * arrow_len * tang
-
-            if values is not None and norm is not None:
-                v_at = float(va[idx - 1] + t_seg * (va[idx] - va[idx - 1]))
-                a_rgb = cm_obj(norm(v_at))[:3]
-            else:
-                a_rgb = to_rgb(color)
-
-            tris = _cone_mesh(tip, tang, length=arrow_len, radius=0.33 * arrow_len, n_sides=10)
-            shaded = _shade_polygon_list(tris, a_rgb, ls=self.ls, view_dir=self._view_dir, ambient=0.44, diffuse=0.52)
-            cone_verts.extend(tris)
-            cone_fcs.extend([(r, g, b, min(1.0, alpha + 0.05)) for (r, g, b) in shaded])
-
-        if cone_verts:
-            self._front_polys.append((cone_verts, cone_fcs, zorder + 1))
+            self._pending_stream_cones.append(
+                {
+                    "pts": pts,
+                    "cum": cum,
+                    "total_len": total_len,
+                    "frac": float(np.clip(frac, 0.04, 0.96)),
+                    "arrow_len": float(arrow_len),
+                    "values": va,
+                    "cm_obj": cm_obj,
+                    "norm": norm,
+                    "color": color,
+                    "alpha": float(alpha),
+                    "zorder": int(zorder) + 1,
+                }
+            )
 
     # -----------------------------------------------------------------------
     # Primitive 7: Expanding 3D Helical Vortex Trail
@@ -1073,9 +1275,19 @@ class Scene3DBuilder:
         self.ax.plot([p0[0], shaft_end[0]], [p0[1], shaft_end[1]], [p0[2], shaft_end[2]], color="#FFFFFF", lw=lw + 1.6, alpha=0.80, zorder=zorder - 0.2)
         self.ax.plot([p0[0], shaft_end[0]], [p0[1], shaft_end[1]], [p0[2], shaft_end[2]], color=color, lw=lw, solid_capstyle="round", zorder=zorder)
 
-        tris = _cone_mesh(tip, d_hat, length=head_len, radius=0.36 * head_len, n_sides=12)
+        tris = _cone_mesh(tip, d_hat, length=head_len, radius=0.34 * head_len, n_sides=12)
         shaded = _shade_polygon_list(tris, to_rgb(color), ls=self.ls, view_dir=self._view_dir, ambient=0.45, diffuse=0.50)
         self._front_polys.append((tris, [(r, g, b, 0.98) for (r, g, b) in shaded], zorder + 1))
+
+        cone_center = tip - 0.50 * head_len * d_hat
+        self._force_vectors_3d.append(
+            {
+                "origin": p0.copy(),
+                "tip": tip.copy(),
+                "cone_center": cone_center.copy(),
+                "head_len": float(head_len),
+            }
+        )
 
         if label:
             lbl_pt = tip + np.asarray(label_offset, dtype=float)
@@ -1118,38 +1330,519 @@ class Scene3DBuilder:
             )
 
     # -----------------------------------------------------------------------
-    # Primitive 10: Frameless Projected Engineering Callout
+    # Primitive 10: Frameless Projected Engineering Callout (Auto Clean Layout)
     # -----------------------------------------------------------------------
     def add_frameless_callout(
         self,
         pt_3d: Sequence[float],
-        xy_text_frac: Tuple[float, float],
-        text: str,
+        xy_text_frac: Optional[Tuple[float, float]] = None,
+        text: str = "",
         color: str = "#1F2933",
-        leader_color: str = "#64748B",
-        ha: str = "left",
+        leader_color: str = "#52606D",
+        ha: Optional[str] = None,
         va: str = "center",
         fontsize: float = 9.2,
+        side: Optional[str] = None,
+        auto_layout: bool = True,
     ) -> None:
-        """Queue a bare frameless callout (no box, muted thin leader + dot anchor) on a 3D feature."""
+        """Queue a bare frameless callout (no box, thin horizontal-first leader + dot anchor).
+
+        When `auto_layout=True` (default), `xy_text_frac` is optional (used only as a soft side
+        hint near the centerline); `layout_callouts()` automatically computes crisp, same-side,
+        monotonic, non-crossing horizontal-first pointer coordinates outside the 3D silhouette.
+        """
+        norm_side: Optional[str] = None
+        if side is not None:
+            s_lo = str(side).strip().lower()
+            if s_lo in ("left", "right"):
+                norm_side = s_lo
+        xy_opt = (
+            (float(xy_text_frac[0]), float(xy_text_frac[1]))
+            if xy_text_frac is not None
+            else None
+        )
         self._callouts.append(
             {
                 "pt_3d": (float(pt_3d[0]), float(pt_3d[1]), float(pt_3d[2])),
-                "xy_text_frac": (float(xy_text_frac[0]), float(xy_text_frac[1])),
+                "xy_text_frac": xy_opt,
                 "text": str(text),
                 "color": color,
                 "leader_color": leader_color,
                 "ha": ha,
                 "va": va,
                 "fontsize": float(fontsize),
+                "side": norm_side,
+                "auto_layout": bool(auto_layout),
             }
         )
+
+    # -----------------------------------------------------------------------
+    # Implicit Constraint 1: 3D Arrowhead 2D-Projected De-Overlapping Registry
+    # -----------------------------------------------------------------------
+    def _proj_to_fig(self, pt3: Sequence[float]) -> Tuple[float, float]:
+        """Project a 3D world point into 2D figure fraction coordinates [0, 1]^2."""
+        x2, y2, _ = proj3d.proj_transform(float(pt3[0]), float(pt3[1]), float(pt3[2]), self.ax.get_proj())
+        disp = self.ax.transData.transform([x2, y2])
+        inv_fig = self.fig.transFigure.inverted()
+        fx, fy = inv_fig.transform(disp)
+        return float(fx), float(fy)
+
+    def _register_3d_arrow_screen_pos(
+        self,
+        center_2d: Tuple[float, float],
+        tip_2d: Optional[Tuple[float, float]] = None,
+        kind: str = "stream",
+        min_sep: Optional[float] = None,
+        force_accept: bool = False,
+        rim_segs_2d: Optional[Sequence[Tuple[Tuple[float, float], Tuple[float, float]]]] = None,
+        force_segs_2d: Optional[Sequence[Tuple[Tuple[float, float], Tuple[float, float]]]] = None,
+    ) -> bool:
+        """Check 2D screen separation of a 3D arrowhead against prior cones, shafts & cutaway rims."""
+        sep = float(self.min_arrow_sep if min_sep is None else min_sep)
+        cx, cy = float(center_2d[0]), float(center_2d[1])
+        tx, ty = (float(tip_2d[0]), float(tip_2d[1])) if tip_2d is not None else (cx, cy)
+
+        if not force_accept:
+            # 1. Check distance against every previously accepted 3D arrowhead
+            for prev in self._placed_arrows_2d:
+                px, py = prev["center"]
+                ptx, pty = prev["tip"]
+                if math.hypot(cx - px, cy - py) < sep:
+                    return False
+                if math.hypot(tx - ptx, ty - pty) < 0.88 * sep:
+                    return False
+                if math.hypot(tx - px, ty - py) < 0.86 * sep:
+                    return False
+                if math.hypot(cx - ptx, cy - pty) < 0.86 * sep:
+                    return False
+
+            # 2. Keep streamline/vortex cones clear of bold force-vector shafts
+            if force_segs_2d:
+                for (x1, y1), (x2, y2) in force_segs_2d:
+                    if _dist_pt_to_seg_2d(cx, cy, x1, y1, x2, y2) < 0.030:
+                        return False
+                    if _dist_pt_to_seg_2d(tx, ty, x1, y1, x2, y2) < 0.024:
+                        return False
+
+            # 3. Keep streamline cones clear of cutaway solid wall rims
+            if rim_segs_2d:
+                for (x1, y1), (x2, y2) in rim_segs_2d:
+                    if _dist_pt_to_seg_2d(cx, cy, x1, y1, x2, y2) < 0.016:
+                        return False
+
+        self._placed_arrows_2d.append({"center": (cx, cy), "tip": (tx, ty), "kind": kind})
+        return True
+
+    def _place_deferred_stream_cones(
+        self,
+        rim_segs_2d: Sequence[Tuple[Tuple[float, float], Tuple[float, float]]],
+        force_segs_2d: Sequence[Tuple[Tuple[float, float], Tuple[float, float]]],
+    ) -> None:
+        """Resolve all deferred streamline/vortex cones with automatic sliding & overlap filtering."""
+        slide_offsets = (0.0, 0.08, -0.08, 0.14, -0.14, 0.04, -0.04, 0.20, -0.20)
+        for item in self._pending_stream_cones:
+            pts: np.ndarray = item["pts"]  # type: ignore[assignment]
+            cum: np.ndarray = item["cum"]  # type: ignore[assignment]
+            total_len: float = float(item["total_len"])
+            base_frac: float = float(item["frac"])
+            arrow_len: float = float(item["arrow_len"])
+            va = item["values"]
+            cm_obj = item["cm_obj"]
+            norm = item["norm"]
+            color = str(item["color"])
+            alpha = float(item["alpha"])
+            zorder = int(item["zorder"])
+
+            placed = False
+            # Prefer candidates that are unobstructed AND not heavily foreshortened head-on into camera
+            best_fallback = None
+            for d_off in slide_offsets:
+                cand_f = float(np.clip(base_frac + d_off, 0.06, 0.94))
+                target = cand_f * total_len
+                idx = int(np.searchsorted(cum, target))
+                idx = max(1, min(idx, len(pts) - 1))
+                t_seg = (target - cum[idx - 1]) / max(cum[idx] - cum[idx - 1], 1e-9)
+                p_pos = pts[idx - 1] + t_seg * (pts[idx] - pts[idx - 1])
+                i_prev = max(0, idx - 2)
+                i_next = min(len(pts) - 1, idx + 1)
+                tang = _unit_vec(pts[i_next] - pts[i_prev])
+                tip = p_pos + 0.45 * arrow_len * tang
+                cone_center = tip - 0.50 * arrow_len * tang
+
+                c_2d = self._proj_to_fig(cone_center)
+                t_2d = self._proj_to_fig(tip)
+                foreshort = abs(float(np.dot(tang, self._view_dir)))
+                if foreshort > 0.86 and d_off == 0.0:
+                    # Save as fallback in case no less-foreshortened spot is clean
+                    if best_fallback is None:
+                        best_fallback = (d_off, idx, t_seg, tip, tang, c_2d, t_2d)
+                    continue
+                if self._register_3d_arrow_screen_pos(
+                    c_2d, t_2d, kind="stream",
+                    rim_segs_2d=rim_segs_2d, force_segs_2d=force_segs_2d,
+                ):
+                    if va is not None and norm is not None:
+                        v_at = float(va[idx - 1] + t_seg * (va[idx] - va[idx - 1]))
+                        a_rgb = cm_obj(norm(v_at))[:3]
+                    else:
+                        a_rgb = to_rgb(color)
+
+                    tris = _cone_mesh(tip, tang, length=arrow_len, radius=0.31 * arrow_len, n_sides=10)
+                    shaded = _shade_polygon_list(
+                        tris, a_rgb, ls=self.ls, view_dir=self._view_dir, ambient=0.44, diffuse=0.52,
+                    )
+                    fcs = [(r, g, b, min(1.0, alpha + 0.05)) for (r, g, b) in shaded]
+                    self._front_polys.append((tris, fcs, zorder))
+                    if abs(d_off) > 1e-6:
+                        self._slid_arrows += 1
+                    placed = True
+                    break
+
+            if not placed and best_fallback is not None:
+                d_off, idx, t_seg, tip, tang, c_2d, t_2d = best_fallback
+                if self._register_3d_arrow_screen_pos(
+                    c_2d, t_2d, kind="stream",
+                    rim_segs_2d=rim_segs_2d, force_segs_2d=force_segs_2d,
+                ):
+                    if va is not None and norm is not None:
+                        v_at = float(va[idx - 1] + t_seg * (va[idx] - va[idx - 1]))
+                        a_rgb = cm_obj(norm(v_at))[:3]
+                    else:
+                        a_rgb = to_rgb(color)
+                    tris = _cone_mesh(tip, tang, length=arrow_len, radius=0.31 * arrow_len, n_sides=10)
+                    shaded = _shade_polygon_list(
+                        tris, a_rgb, ls=self.ls, view_dir=self._view_dir, ambient=0.44, diffuse=0.52,
+                    )
+                    fcs = [(r, g, b, min(1.0, alpha + 0.05)) for (r, g, b) in shaded]
+                    self._front_polys.append((tris, fcs, zorder))
+                    placed = True
+
+            if not placed:
+                self._skipped_arrows += 1
+
+    # -----------------------------------------------------------------------
+    # Implicit Constraint 2: Horizontal-First, Monotonic Non-Crossing Callout Solver
+    # -----------------------------------------------------------------------
+    def layout_callouts(
+        self,
+        ov: plt.Axes,
+        force_segs_2d: Sequence[Tuple[Tuple[float, float], Tuple[float, float]]],
+        force_label_boxes: Sequence[Tuple[float, float, float, float]],
+    ) -> Dict[str, object]:
+        """Compute & render clean, same-side, monotonic, non-crossing callout pointers.
+
+        Projects all 3D solid vertices and streamlines to determine the exact silhouette
+        envelope, assigns each callout strictly to its nearest side, solves minimal-shift
+        monotonic vertical positions so unobstructed callouts stay 100% horizontal, draws
+        crisp pure-straight hairlines, and verifies zero leader-leader / leader-vector crossings.
+        """
+        renderer = self.fig.canvas.get_renderer()
+        inv_fig = self.fig.transFigure.inverted()
+
+        def _measure_text(txt: str, fs: float, fw: str = "semibold") -> Tuple[float, float]:
+            t_tmp = ov.text(0.5, 0.5, txt, fontsize=fs, fontweight=fw, ha="center", va="center")
+            bb = t_tmp.get_window_extent(renderer).transformed(inv_fig)
+            t_tmp.remove()
+            return float(bb.width), float(bb.height)
+
+        # 1. Project all 3D solid vertices (and streamlines + force tips) to build silhouette envelope
+        solid_pts_2d: List[Tuple[float, float]] = []
+        for poly in self._solid_verts:
+            p_arr = np.asarray(poly, dtype=float)
+            step = max(1, len(p_arr) // 2)
+            for v in p_arr[::step]:
+                solid_pts_2d.append(self._proj_to_fig(v))
+
+        ink_pts_2d: List[Tuple[float, float]] = list(solid_pts_2d)
+        for arr_pts in self._stream_pts_3d:
+            for v in arr_pts:
+                ink_pts_2d.append(self._proj_to_fig(v))
+        for (p0, p1) in force_segs_2d:
+            for t_s in (0.0, 0.35, 0.70, 1.0):
+                ink_pts_2d.append((p0[0] + t_s * (p1[0] - p0[0]), p0[1] + t_s * (p1[1] - p0[1])))
+
+        if solid_pts_2d:
+            s_xs = [p[0] for p in solid_pts_2d]
+            s_ys = [p[1] for p in solid_pts_2d]
+            obj_x0, obj_x1 = float(min(s_xs)), float(max(s_xs))
+            obj_y0, obj_y1 = float(min(s_ys)), float(max(s_ys))
+        else:
+            obj_x0, obj_x1, obj_y0, obj_y1 = 0.25, 0.75, 0.20, 0.80
+        obj_cx = 0.5 * (obj_x0 + obj_x1)
+
+        cbar_x0 = min((r[0] for r in self._cbar_rects), default=0.97)
+        y_min = 0.085
+        y_max = min(0.875, self._title_y - 0.075)
+
+        def _local_sil_edges(y_val: float, band: float = 0.055) -> Tuple[float, float]:
+            band_xs = [p[0] for p in ink_pts_2d if abs(p[1] - y_val) <= band]
+            if not band_xs:
+                return obj_x0, obj_x1
+            return float(min(band_xs)), float(max(band_xs))
+
+        # 2. Project callout anchors, measure exact label sizes, and assign sides
+        auto_left: List[Dict[str, object]] = []
+        auto_right: List[Dict[str, object]] = []
+        manual_items: List[Dict[str, object]] = []
+
+        for idx, co in enumerate(self._callouts):
+            fx_p, fy_p = self._proj_to_fig(co["pt_3d"])  # type: ignore[arg-type]
+            txt = str(co["text"])
+            fs = float(co["fontsize"])
+            tw, th = _measure_text(txt, fs, "semibold")
+            n_lines = txt.count("\n") + 1
+            rec: Dict[str, object] = {
+                "idx": idx,
+                "co": co,
+                "ax_x": fx_p,
+                "ax_y": fy_p,
+                "tw": tw,
+                "th": th,
+                "n_lines": n_lines,
+                "min_span": 0.095 if n_lines == 1 else 0.125,
+            }
+            if not bool(co.get("auto_layout", True)) and co.get("xy_text_frac") is not None:
+                tx_m, ty_m = co["xy_text_frac"]  # type: ignore[misc]
+                ha_m = str(co["ha"] or ("right" if tx_m < fx_p else "left"))
+                rec["side"] = "left" if ha_m == "right" else "right"
+                rec["tx"] = float(tx_m)
+                rec["ty"] = float(ty_m)
+                rec["ha"] = ha_m
+                manual_items.append(rec)
+                continue
+
+            center_deadband = 0.015
+            req_side = co.get("side")
+            if req_side in ("left", "right"):
+                chosen_side = str(req_side)
+            elif fx_p < (obj_cx - center_deadband):
+                chosen_side = "left"
+            elif fx_p > (obj_cx + center_deadband):
+                chosen_side = "right"
+            else:
+                xy_hint = co.get("xy_text_frac")
+                if xy_hint is not None:
+                    chosen_side = "left" if float(xy_hint[0]) < obj_cx else "right"
+                elif co.get("ha") == "right":
+                    chosen_side = "left"
+                else:
+                    chosen_side = "right"
+
+            rec["side"] = chosen_side
+            rec["ha"] = "right" if chosen_side == "left" else "left"
+            if chosen_side == "left":
+                auto_left.append(rec)
+            else:
+                auto_right.append(rec)
+
+        # 3. Monotonic vertical sort + minimal-shift separation + clean x-column placement per side
+        def _solve_side(items: List[Dict[str, object]], side_name: str) -> None:
+            if not items:
+                return
+            items.sort(key=lambda r: float(r["ax_y"]))
+            targets = [float(r["ax_y"]) for r in items]
+            min_gaps = [
+                max(0.095, 0.5 * (float(items[i]["min_span"]) + float(items[i + 1]["min_span"])))
+                for i in range(len(items) - 1)
+            ]
+
+            # Build forbidden vertical bands for force-vector labels that sit on the SAME outer margin
+            forb: List[Tuple[float, float]] = []
+            side_margin_zone = 0.05
+            force_band_pad = 0.028
+            left_bound_x = obj_cx - side_margin_zone
+            right_bound_x = obj_cx + side_margin_zone
+            for (bx0, by0, bx1, by1) in force_label_boxes:
+                b_cx = 0.5 * (bx0 + bx1)
+                if side_name == "left" and b_cx < left_bound_x:
+                    forb.append((by0 - force_band_pad, by1 + force_band_pad))
+                elif side_name == "right" and b_cx > right_bound_x:
+                    forb.append((by0 - force_band_pad, by1 + force_band_pad))
+
+            solved_ys = _isotonic_separate_1d(
+                targets, min_gaps, y_min=y_min, y_max=y_max, forbidden_bands=forb
+            )
+
+            # Determine snug clean x outside local silhouette while keeping text cleanly inside margins
+            sil_pad = 0.036
+            anchor_pref_pad = 0.052
+            anchor_min_pad = 0.032
+            cbar_pad = 0.032
+            edge_pad = 0.024
+            raw_xs: List[float] = []
+            for r, ty in zip(items, solved_ys):
+                ax_x = float(r["ax_x"])
+                tw = float(r["tw"])
+                sil_l, sil_r = _local_sil_edges(ty, band=0.055)
+                if side_name == "left":
+                    # Flush-right text at tx: text occupies [tx - tw, tx]
+                    cand = min(sil_l - sil_pad, ax_x - anchor_pref_pad)
+                    min_allowed = edge_pad + tw
+                    tx = max(min_allowed, cand)
+                    max_anchor_left = ax_x - anchor_min_pad
+                    if tx > max_anchor_left:
+                        tx = max(0.020 + tw, ax_x - sil_pad)
+                else:
+                    # Flush-left text at tx: text occupies [tx, tx + tw]
+                    cand = max(sil_r + sil_pad, ax_x + anchor_pref_pad)
+                    max_allowed = cbar_x0 - cbar_pad - tw
+                    tx = min(max_allowed, cand)
+                    min_anchor_right = ax_x + anchor_min_pad
+                    if tx < min_anchor_right:
+                        tx = min(cbar_x0 - edge_pad - tw, ax_x + sil_pad)
+                raw_xs.append(float(tx))
+
+            # Snap nearby x coordinates into a crisp editorial column when within 0.065 and safe
+            if len(items) >= 2:
+                spread = max(raw_xs) - min(raw_xs)
+                col_cbar_limit = cbar_x0 - 0.030
+                if spread <= 0.065:
+                    if side_name == "left":
+                        col_x = min(raw_xs)
+                        if all((col_x - float(r["tw"]) >= 0.022) and (float(r["ax_x"]) - col_x <= 0.24) for r in items):
+                            raw_xs = [col_x] * len(items)
+                    else:
+                        col_x = max(raw_xs)
+                        if all((col_x + float(r["tw"]) <= col_cbar_limit) and (col_x - float(r["ax_x"]) <= 0.24) for r in items):
+                            raw_xs = [col_x] * len(items)
+
+            for r, tx, ty in zip(items, raw_xs, solved_ys):
+                r["tx"] = float(tx)
+                r["ty"] = float(ty)
+
+        _solve_side(auto_left, "left")
+        _solve_side(auto_right, "right")
+        all_placed = auto_left + auto_right + manual_items
+
+        # 4. Build pure-straight / gentle hairline leader polylines (NEVER harsh jagged elbows)
+        def _build_leader(rec: Dict[str, object]) -> List[Tuple[float, float]]:
+            fx_p = float(rec["ax_x"])
+            fy_p = float(rec["ax_y"])
+            tx = float(rec["tx"])
+            ty = float(rec["ty"])
+            ha = str(rec["ha"])
+            gap = 0.009
+            lx_end = (tx - gap) if ha == "left" else ((tx + gap) if ha == "right" else tx)
+            dx = abs(lx_end - fx_p)
+            dy = abs(ty - fy_p)
+
+            if dy <= 0.018:
+                # Pure horizontal straight hairline (snap endpoint y to anchor y if within snap window)
+                return [(fx_p, fy_p), (lx_end, ty)]
+
+            tick = 0.015
+            ang_deg = math.degrees(math.atan2(dy, max(dx - tick, 1e-4)))
+            if ang_deg <= 18.0 and dx > 0.055:
+                kx = (lx_end - tick) if ha == "left" else (lx_end + tick)
+                return [(fx_p, fy_p), (kx, ty), (lx_end, ty)]
+            return [(fx_p, fy_p), (lx_end, ty)]
+
+        # 5. Local crossing-repair pass ensuring ZERO leader-leader and ZERO leader-force crossings
+        def _count_crossings(records: List[Dict[str, object]]) -> Tuple[int, int]:
+            polys = [_build_leader(r) for r in records]
+            ll = 0
+            for i in range(len(polys)):
+                for j in range(i + 1, len(polys)):
+                    if _polyline_intersects_polyline(polys[i], polys[j]):
+                        ll += 1
+            lf = 0
+            for poly in polys:
+                for (fp0, fp1) in force_segs_2d:
+                    # Shrink force segment slightly at endpoints so intentional anchor touches don't false-trigger
+                    sf0 = (fp0[0] + 0.02 * (fp1[0] - fp0[0]), fp0[1] + 0.02 * (fp1[1] - fp0[1]))
+                    sf1 = (fp1[0] - 0.02 * (fp1[0] - fp0[0]), fp1[1] - 0.02 * (fp1[1] - fp0[1]))
+                    if _polyline_intersects_polyline(poly, [sf0, sf1]):
+                        lf += 1
+            return ll, lf
+
+        for _ in range(12):
+            ll_c, lf_c = _count_crossings(all_placed)
+            if ll_c == 0 and lf_c == 0:
+                break
+            # Repair any crossing by pulling conflicting auto-placed callout y closer to its anchor
+            # or stepping over the obstructing force vector
+            for r in all_placed:
+                if not bool(r["co"].get("auto_layout", True)):  # type: ignore[union-attr]
+                    continue
+                poly = _build_leader(r)
+                hit_force = False
+                for (fp0, fp1) in force_segs_2d:
+                    if _polyline_intersects_polyline(poly, [fp0, fp1]):
+                        hit_force = True
+                        mid_fy = 0.5 * (fp0[1] + fp1[1])
+                        repair_step = 0.055
+                        shift = repair_step if float(r["ty"]) >= mid_fy else -repair_step
+                        r["ty"] = float(np.clip(float(r["ty"]) + shift, y_min, y_max))
+                        break
+                if not hit_force:
+                    # Pull slightly toward anchor y to flatten slope and unwind any crossing
+                    r["ty"] = 0.5 * (float(r["ty"]) + float(r["ax_y"]))
+
+        # 6. Render leaders, anchor dots, and bare frameless labels + compute final exact metrics
+        leader_polys: List[List[Tuple[float, float]]] = []
+        label_boxes: List[Tuple[float, float, float, float]] = []
+        max_angle_deg = 0.0
+        horiz_count = 0
+
+        for r in all_placed:
+            co = r["co"]
+            fx_p = float(r["ax_x"])
+            fy_p = float(r["ax_y"])
+            tx = float(r["tx"])
+            ty = float(r["ty"])
+            ha = str(r["ha"])
+            va = str(co["va"])  # type: ignore[index]
+            lc = str(co["leader_color"])  # type: ignore[index]
+
+            poly = _build_leader(r)
+            leader_polys.append(poly)
+            dx_total = abs(poly[-1][0] - poly[0][0])
+            dy_total = abs(poly[-1][1] - poly[0][1])
+            ang = math.degrees(math.atan2(dy_total, max(dx_total, 1e-5)))
+            max_angle_deg = max(max_angle_deg, ang)
+            if dy_total <= 0.018:
+                horiz_count += 1
+
+            pxs = [p[0] for p in poly]
+            pys = [p[1] for p in poly]
+            ov.plot(pxs, pys, color=lc, lw=0.85, alpha=0.86, solid_capstyle="round", zorder=21)
+            ov.scatter([fx_p], [fy_p], s=12, color=lc, edgecolors="#FFFFFF", linewidths=0.55, zorder=22)
+            t_artist = ov.text(
+                tx, ty, str(co["text"]),  # type: ignore[index]
+                fontsize=float(co["fontsize"]),  # type: ignore[index]
+                fontweight="semibold",
+                color=str(co["color"]),  # type: ignore[index]
+                ha=ha, va=va, zorder=23,
+            )
+            bb = t_artist.get_window_extent(renderer).transformed(inv_fig)
+            label_boxes.append((float(bb.x0), float(bb.y0), float(bb.x1), float(bb.y1)))
+
+        ll_final, lf_final = _count_crossings(all_placed)
+        lbl_overlaps = 0
+        for i in range(len(label_boxes)):
+            for j in range(i + 1, len(label_boxes)):
+                if _boxes_overlap_2d(label_boxes[i], label_boxes[j], pad=0.002):
+                    lbl_overlaps += 1
+            for fb in force_label_boxes:
+                if _boxes_overlap_2d(label_boxes[i], fb, pad=0.002):
+                    lbl_overlaps += 1
+
+        return {
+            "callout_count": len(all_placed),
+            "callout_crossings": int(ll_final + lf_final),
+            "callout_leader_crossings": int(ll_final),
+            "callout_force_crossings": int(lf_final),
+            "callout_label_overlaps": int(lbl_overlaps),
+            "callout_max_angle_deg": round(float(max_angle_deg), 2),
+            "callout_horizontal_count": int(horiz_count),
+            "obj_bbox_fig": [round(obj_x0, 4), round(obj_y0, 4), round(obj_x1, 4), round(obj_y1, 4)],
+        }
 
     # -----------------------------------------------------------------------
     # Finalization & Export
     # -----------------------------------------------------------------------
     def finalize(self) -> None:
-        """Flush unified depth-sorted solid mesh, enforce equal 3D aspect, and project all callouts."""
+        """Flush unified depth-sorted solid mesh, de-overlap 3D cones, and layout clean callouts."""
         if self._finalized:
             return
         self._finalized = True
@@ -1173,18 +1866,7 @@ class Scene3DBuilder:
                 color=col, lw=lw, alpha=alp, ls=ls_style, zorder=zo,
             )
 
-        # 3. Flush foreground 3D cone arrowheads grouped by zorder
-        if self._front_polys:
-            by_z: Dict[int, Tuple[List[np.ndarray], List[Tuple[float, float, float, float]]]] = {}
-            for vs, fcs, zo in self._front_polys:
-                bucket = by_z.setdefault(int(zo), ([], []))
-                bucket[0].extend(vs)
-                bucket[1].extend(fcs)
-            for zo, (vs, fcs) in sorted(by_z.items()):
-                coll = Poly3DCollection(vs, facecolors=fcs, edgecolors="none", antialiaseds=True, zorder=zo)
-                self.ax.add_collection3d(coll)
-
-        # 4. Enforce true equal-scale 3D bounding box so spheres/cylinders/aircraft never distort
+        # 3. Enforce true equal-scale 3D bounding box BEFORE 2D projection constraints run
         if self._explicit_bounds is not None:
             xlim, ylim, zlim = self._explicit_bounds
         elif self._bounds is not None:
@@ -1212,65 +1894,82 @@ class Scene3DBuilder:
         except TypeError:
             self.ax.set_box_aspect(aspect_tuple)
 
-        # 5. Project 3D vector labels and frameless callouts onto a clean 2D overlay canvas
+        # 4. Initial draw locks the exact 3D->2D projection matrix & figure transform
         self.fig.canvas.draw()
+
+        # 5. Project cutaway rim segments & force vectors, then de-overlap deferred streamline cones
+        rim_segs_2d: List[Tuple[Tuple[float, float], Tuple[float, float]]] = [
+            (self._proj_to_fig(p0), self._proj_to_fig(p1))
+            for (p0, p1) in self._rim_segs_3d
+        ]
+        force_segs_2d: List[Tuple[Tuple[float, float], Tuple[float, float]]] = []
+        for fv in self._force_vectors_3d:
+            o2 = self._proj_to_fig(fv["origin"])  # type: ignore[arg-type]
+            t2 = self._proj_to_fig(fv["tip"])  # type: ignore[arg-type]
+            c2 = self._proj_to_fig(fv["cone_center"])  # type: ignore[arg-type]
+            force_segs_2d.append((o2, t2))
+            self._register_3d_arrow_screen_pos(c2, t2, kind="force", force_accept=True)
+
+        self._place_deferred_stream_cones(rim_segs_2d=rim_segs_2d, force_segs_2d=force_segs_2d)
+
+        # 6. Flush all foreground 3D cone arrowheads grouped by zorder
+        if self._front_polys:
+            by_z: Dict[int, Tuple[List[np.ndarray], List[Tuple[float, float, float, float]]]] = {}
+            for vs, fcs, zo in self._front_polys:
+                bucket = by_z.setdefault(int(zo), ([], []))
+                bucket[0].extend(vs)
+                bucket[1].extend(fcs)
+            for zo, (vs, fcs) in sorted(by_z.items()):
+                coll = Poly3DCollection(vs, facecolors=fcs, edgecolors="none", antialiaseds=True, zorder=zo)
+                self.ax.add_collection3d(coll)
+
+        # Verify pairwise 2D arrowhead separation across all rendered 3D cones
+        arrow_overlaps = 0
+        for i in range(len(self._placed_arrows_2d)):
+            ci = self._placed_arrows_2d[i]["center"]
+            for j in range(i + 1, len(self._placed_arrows_2d)):
+                cj = self._placed_arrows_2d[j]["center"]
+                if math.hypot(ci[0] - cj[0], ci[1] - cj[1]) < 0.92 * self.min_arrow_sep:
+                    arrow_overlaps += 1
+
+        # 7. Project 3D vector labels and solve frameless callout layout on clean 2D overlay canvas
+        self.fig.canvas.draw()
+        renderer = self.fig.canvas.get_renderer()
         inv_fig = self.fig.transFigure.inverted()
+
         ov = self.fig.add_axes([0.0, 0.0, 1.0, 1.0], frameon=False, zorder=20)
         ov.set_xlim(0.0, 1.0)
         ov.set_ylim(0.0, 1.0)
         ov.set_axis_off()
         self._overlay_ax = ov
 
-        def _proj_to_fig(pt3: Tuple[float, float, float]) -> Tuple[float, float]:
-            x2, y2, _ = proj3d.proj_transform(pt3[0], pt3[1], pt3[2], self.ax.get_proj())
-            disp = self.ax.transData.transform([x2, y2])
-            fx, fy = inv_fig.transform(disp)
-            return float(fx), float(fy)
-
+        force_label_boxes: List[Tuple[float, float, float, float]] = []
         for pt3, lbl, col, fs in self._vector_labels:
-            fx, fy = _proj_to_fig(pt3)
-            ov.text(
+            fx, fy = self._proj_to_fig(pt3)
+            t_art = ov.text(
                 fx, fy, lbl,
                 fontsize=fs, fontweight="bold", color=col,
                 ha="center", va="center", zorder=24,
             )
+            bb = t_art.get_window_extent(renderer).transformed(inv_fig)
+            force_label_boxes.append((float(bb.x0), float(bb.y0), float(bb.x1), float(bb.y1)))
 
-        for co in self._callouts:
-            fx_p, fy_p = _proj_to_fig(co["pt_3d"])
-            tx, ty = co["xy_text_frac"]
-            ha = str(co["ha"])
-            va = str(co["va"])
-            lc = str(co["leader_color"])
+        co_metrics = self.layout_callouts(
+            ov=ov,
+            force_segs_2d=force_segs_2d,
+            force_label_boxes=force_label_boxes,
+        )
 
-            # Slight gap between leader tip and text start so ink never touches letters
-            gap = 0.008
-            if ha == "left":
-                lx_end = tx - gap
-            elif ha == "right":
-                lx_end = tx + gap
-            else:
-                lx_end = tx
-
-            # Crisp 2-segment engineering leader (short horizontal landing shoulder + diagonal pointer)
-            shoulder = 0.018
-            elbow_span = shoulder + 0.015
-            if ha == "left" and (lx_end - fx_p) > elbow_span:
-                kx = lx_end - shoulder
-                ov.plot([fx_p, kx, lx_end], [fy_p, ty, ty], color=lc, lw=0.90, alpha=0.86, solid_capstyle="round", zorder=21)
-            elif ha == "right" and (fx_p - lx_end) > elbow_span:
-                kx = lx_end + shoulder
-                ov.plot([fx_p, kx, lx_end], [fy_p, ty, ty], color=lc, lw=0.90, alpha=0.86, solid_capstyle="round", zorder=21)
-            else:
-                ov.plot([fx_p, lx_end], [fy_p, ty], color=lc, lw=0.90, alpha=0.86, solid_capstyle="round", zorder=21)
-
-            ov.scatter([fx_p], [fy_p], s=14, color=lc, edgecolors="#FFFFFF", linewidths=0.55, zorder=22)
-            ov.text(
-                tx, ty, str(co["text"]),
-                fontsize=float(co["fontsize"]),
-                fontweight="semibold",
-                color=str(co["color"]),
-                ha=ha, va=va, zorder=23,
-            )
+        self.layout_report = {
+            **co_metrics,
+            "arrowhead_total_placed": len(self._placed_arrows_2d),
+            "arrowhead_skipped": int(self._skipped_arrows),
+            "arrowhead_slid": int(self._slid_arrows),
+            "arrowhead_overlaps": int(arrow_overlaps),
+            "min_arrow_sep": float(self.min_arrow_sep),
+        }
+        LAST_LAYOUT_REPORT.clear()
+        LAST_LAYOUT_REPORT.update(self.layout_report)
 
     def save(
         self,
@@ -1281,6 +1980,7 @@ class Scene3DBuilder:
     ) -> Tuple[str, str]:
         """Finalize 3D scene and export 600-DPI color + grayscale PNG pair."""
         self.finalize()
+        _LAST_LAYOUT_REPORTS[str(out_png)] = dict(self.layout_report)
         return save_mcm_figure(
             self.fig,
             out_png,
@@ -1301,18 +2001,19 @@ def build_3d_aircraft_aerodynamics_scene(
     """Build a 600-DPI sculptural 3D aircraft aerodynamic flow & force-equilibrium diagram."""
     scene = Scene3DBuilder(
         track="A",
-        figsize=(8.2, 5.25),
-        elev=20.0,
-        azim=-130.0,
+        figsize=(8.4, 5.25),
+        elev=21.0,
+        azim=-142.0,
         show_axes=False,
-        axes_rect=(-0.06, -0.02, 0.88, 0.94),
-        zoom=1.22,
+        axes_rect=(-0.01, -0.02, 0.84, 0.94),
+        zoom=1.18,
+        min_arrow_sep=0.048,
     )
     scene.set_title("3D Aerodynamic Flow Field, Wingtip Vortices & Force Equilibrium", y=0.96, fontsize=11.4)
 
     # 1. Subtle ground altitude shadow / reference datum plane
     scene.add_reference_grid(
-        xlim=(-5.2, 6.0),
+        xlim=(-5.2, 5.8),
         ylim=(-5.4, 5.4),
         z_plane=-2.15,
         n_lines=7,
@@ -1338,7 +2039,6 @@ def build_3d_aircraft_aerodynamics_scene(
         -0.06, -0.05, -0.04, -0.02,  0.00,  0.00,  0.00,  0.00,
          0.00,  0.01,  0.04,  0.09,  0.15,  0.22,  0.27,  0.29,
     ])
-    # Disjoint axial segments eliminate any radome-to-fuselage surface z-fighting
     scene.add_revolved_body(
         x_fuse[:4], r_fuse[:4], axis="x", center=(0.0, 0.0, 0.0),
         color="#7C91A5", centerline_offset=z_off[:4], n_theta=48, specular=0.16,
@@ -1408,103 +2108,122 @@ def build_3d_aircraft_aerodynamics_scene(
         color="#4B6884", n_chord=18,
     )
 
-    # 6. 3D Airflow Streamlines Sweeping Over the Cambered Wings & Fuselage
+    # 6. Clean, Generously Spaced 3D Airflow Streamlines (3 near wing + 2 far wing, staggered cones)
     def _wing_le_chord_z(y_abs: float) -> Tuple[float, float, float]:
         xle = float(np.interp(y_abs, span_w, xle_w))
         ch = float(np.interp(y_abs, span_w, chord_w))
         zw = float(np.interp(y_abs, span_w, z_w))
         return xle, ch, zw
 
-    stream_ys = [-3.95, -2.75, -1.45, 0.0, 1.45, 2.75, 3.95]
+    stream_specs = [
+        # (span_y, arrow_frac, upstream_pad, downstream_pad)
+        (-1.75, 0.76, 1.45, 1.95),
+        (-3.05, 0.18, 1.75, 1.85),
+        (-4.25, 0.74, 1.45, 1.85),
+        (2.35,  0.22, 1.75, 1.35),
+        (3.95,  0.74, 1.75, 1.55),
+    ]
     v_min, v_max = 0.86, 1.40
-    for sy in stream_ys:
-        if abs(sy) < 0.2:
-            xs = np.linspace(-5.15, 3.30, 95)
-            bump = 0.68 * np.exp(-((xs + 1.15) / 2.35) ** 2) + 0.16 * np.exp(-((xs - 1.2) / 1.8) ** 2)
-            zs = 0.14 + bump
-            ys = np.zeros_like(xs)
-            spd = 0.96 + 0.30 * np.exp(-((xs + 1.45) / 1.5) ** 2)
-            scene.add_motion_streamline(
-                xs, ys, zs, values=spd, cmap="mcm_aero_speed",
-                lw=1.85, alpha=0.88, arrow_fracs=(0.20, 0.68), arrow_len=0.34,
-                vmin=v_min, vmax=v_max, zorder=8,
-            )
-        else:
-            xle, ch, zw = _wing_le_chord_z(abs(sy))
-            xs = np.linspace(xle - 2.30, xle + ch + 2.65, 110)
-            s_rel = (xs - xle) / max(ch, 0.3)
-            arch = (0.36 + 0.14 * ch) * np.exp(-((s_rel - 0.32) / 0.56) ** 2)
-            downwash = -0.22 * (1.0 / (1.0 + np.exp(-2.2 * (s_rel - 1.05))))
-            zs = zw + 0.14 + arch + downwash
-            inboard = -np.sign(sy) * 0.14 * np.exp(-((s_rel - 0.55) / 0.95) ** 2)
-            ys = sy + inboard
-            spd = 0.94 + 0.42 * np.exp(-((s_rel - 0.30) / 0.48) ** 2) - 0.08 * np.exp(-((s_rel + 0.35) / 0.32) ** 2)
-            scene.add_motion_streamline(
-                xs, ys, zs, values=spd, cmap="mcm_aero_speed",
-                lw=1.95, alpha=0.92, arrow_fracs=(0.22, 0.72), arrow_len=0.34,
-                vmin=v_min, vmax=v_max, zorder=8,
-            )
+    far_outer_anchor = (0.0, 3.95, 0.80)
+    for sy, a_frac, up_pad, dn_pad in stream_specs:
+        xle, ch, zw = _wing_le_chord_z(abs(sy))
+        xs = np.linspace(xle - up_pad, xle + ch + dn_pad, 110)
+        s_rel = (xs - xle) / max(ch, 0.3)
+        arch = (0.36 + 0.14 * ch) * np.exp(-((s_rel - 0.32) / 0.56) ** 2)
+        downwash = -0.20 * (1.0 / (1.0 + np.exp(-2.2 * (s_rel - 1.05))))
+        zs = zw + 0.16 + arch + downwash
+        inboard = -np.sign(sy) * 0.12 * np.exp(-((s_rel - 0.55) / 0.95) ** 2)
+        ys = sy + inboard
+        spd = (
+            0.94
+            + 0.42 * np.exp(-((s_rel - 0.30) / 0.48) ** 2)
+            - 0.08 * np.exp(-((s_rel + 0.35) / 0.32) ** 2)
+        )
+        scene.add_motion_streamline(
+            xs, ys, zs, values=spd, cmap="mcm_aero_speed",
+            lw=1.95, alpha=0.92, arrow_fracs=(a_frac,), arrow_len=0.28,
+            vmin=v_min, vmax=v_max, zorder=8,
+        )
+        if sy > 3.5:
+            # Capture exact parametric point on outer far-wing streamline upper suction crest
+            i_anc = 46
+            far_outer_anchor = (float(xs[i_anc]), float(ys[i_anc]), float(zs[i_anc]))
 
-    # 7. Twin Counter-Rotating 3D Helical Wingtip Vortices
-    for sy, rot_dir in ((-1.0, -1), (1.0, 1)):
+    # 7. Twin Sleek Counter-Rotating 3D Helical Wingtip Vortices (1 clean rotation cone each)
+    # Near (-Y) vortex extends gracefully aft; far (+Y) vortex clears Lift L with generous sky margin
+    vortex_params = [
+        (-1.0, -1, 2.04, 5.10, 0.06, 0.36, 2.05, 0.35, 0.52),
+        (1.0,   1, 2.04, 4.35, 0.06, 0.32, 1.80, 0.25, 0.64),
+    ]
+    near_vortex_anchor = (4.25, -5.14, 0.68)
+    for sy, rot_dir, x0_v, x1_v, r0_v, r1_v, trn_v, ph_v, af_v in vortex_params:
         y_tip = sy * 5.14
         z_tip = 0.42
         scene.add_helical_vortex(
-            x_start=1.96, x_end=5.95, y0=y_tip, z0=z_tip,
-            r_start=0.07, r_end=0.48, turns=2.55, direction=rot_dir,
-            color="#245672", lw=1.95, alpha=0.90, phase_offset=0.0,
-            arrow_fracs=(0.34, 0.76), arrow_len=0.31, zorder=8,
+            x_start=x0_v, x_end=x1_v, y0=y_tip, z0=z_tip,
+            r_start=r0_v, r_end=r1_v, turns=trn_v, direction=rot_dir,
+            color="#245672", lw=1.90, alpha=0.90, phase_offset=ph_v,
+            arrow_fracs=(af_v,), arrow_len=0.27, zorder=8,
         )
-        scene.add_helical_vortex(
-            x_start=2.04, x_end=5.75, y0=y_tip, z0=z_tip,
-            r_start=0.06, r_end=0.36, turns=2.35, direction=rot_dir,
-            color="#628CA6", lw=1.25, alpha=0.72, phase_offset=math.pi,
-            arrow_fracs=(0.54,), arrow_len=0.25, zorder=8,
-        )
+        if sy < 0:
+            # Exact point on smooth outer trailing crest of near wingtip vortex spiral (clear of cone)
+            t_v = 0.92
+            rad_v = r0_v + (r1_v - r0_v) * (t_v ** 0.85)
+            ang_v = ph_v + float(rot_dir) * 2.0 * math.pi * trn_v * t_v
+            near_vortex_anchor = (
+                x0_v + t_v * (x1_v - x0_v),
+                y_tip + rad_v * math.cos(ang_v),
+                z_tip + 0.14 * t_v + rad_v * math.sin(ang_v),
+            )
 
-    # 8. Four Clean 3D Aerodynamic Force Vectors Radiating from Center of Gravity
-    scene.ax.scatter([0.0], [0.0], [0.58], s=44, color="#1D3557", edgecolors="#FFFFFF", linewidths=0.9, zorder=11)
+    # 8. Four Clean 3D Aerodynamic Force Vectors Radiating with Generous Clearance
+    scene.ax.scatter([0.0], [0.0], [0.58], s=42, color="#1D3557", edgecolors="#FFFFFF", linewidths=0.9, zorder=11)
     scene.add_force_vector(
-        origin=(0.0, 0.0, 0.60), vec=(0.0, 0.0, 2.68),
-        color="#1D3557", lw=2.6, label=r"Lift $\mathbf{L}$",
-        label_offset=(0.0, 0.0, 0.44), arrow_ratio=0.17, fontsize=10.2,
+        origin=(0.0, 0.0, 0.60), vec=(0.0, 0.0, 2.65),
+        color="#1D3557", lw=2.55, label=r"Lift $\mathbf{L}$",
+        label_offset=(0.0, 0.0, 0.42), arrow_ratio=0.17, fontsize=10.2,
     )
     scene.add_force_vector(
-        origin=(0.0, 0.0, -0.58), vec=(0.0, 0.0, -1.72),
-        color="#4A5A6A", lw=2.5, label=r"Weight $\mathbf{W}$",
-        label_offset=(0.0, 0.0, -0.38), arrow_ratio=0.21, fontsize=10.2,
+        origin=(0.0, 0.0, -0.58), vec=(0.0, 0.0, -1.62),
+        color="#4A5A6A", lw=2.45, label=r"Weight $\mathbf{W}$",
+        label_offset=(0.0, 0.0, -0.36), arrow_ratio=0.21, fontsize=10.2,
     )
     scene.add_force_vector(
-        origin=(-4.70, 0.0, -0.06), vec=(-1.72, 0.0, 0.0),
-        color="#236862", lw=2.6, label=r"Thrust $\mathbf{T}$",
-        label_offset=(-0.48, 0.0, -0.28), arrow_ratio=0.21, fontsize=10.2,
+        origin=(-4.70, 0.0, -0.06), vec=(-1.68, 0.0, 0.0),
+        color="#236862", lw=2.55, label=r"Thrust $\mathbf{T}$",
+        label_offset=(-0.46, 0.0, -0.28), arrow_ratio=0.21, fontsize=10.2,
     )
     scene.add_force_vector(
-        origin=(4.72, 0.0, 0.28), vec=(1.82, 0.0, 0.0),
-        color="#9A3E30", lw=2.6, label=r"Drag $\mathbf{D}$",
-        label_offset=(0.48, 0.0, 0.28), arrow_ratio=0.21, fontsize=10.2,
+        origin=(4.70, 0.0, 0.29), vec=(1.78, 0.0, 0.0),
+        color="#9A3E30", lw=2.55, label=r"Drag $\mathbf{D}$",
+        label_offset=(0.46, 0.0, 0.26), arrow_ratio=0.21, fontsize=10.2,
     )
 
-    # 9. Calm Frameless Engineering Callouts (Zero Crossed Leaders, Zero Colorbar Collision)
+    # 9. Ultra-Clean Same-Side Horizontal-First Callouts (Zero Crossed Leaders)
     scene.add_frameless_callout(
-        pt_3d=(0.0, 0.0, 0.58), xy_text_frac=(0.25, 0.80),
-        text="Center of Gravity (CG)", color="#1D3557", ha="right", fontsize=9.2,
+        pt_3d=far_outer_anchor,
+        text="Upper-Surface Flow",
+        color="#1E5368", side="left", fontsize=9.1,
     )
     scene.add_frameless_callout(
-        pt_3d=(0.15, 2.75, 0.72), xy_text_frac=(0.19, 0.63),
-        text="Upper-Surface\nSuction Flow", color="#1E5368", ha="right", fontsize=9.1,
+        pt_3d=(-1.02, 1.08, -0.07),
+        text="Leading-Edge Sweep",
+        color="#1F2933", side="left", fontsize=9.1,
     )
     scene.add_frameless_callout(
-        pt_3d=(4.05, 0.0, 1.78), xy_text_frac=(0.64, 0.83),
-        text="Vertical Stabilizer", color="#1F2933", ha="left", fontsize=9.2,
+        pt_3d=(4.68, 0.0, 2.02),
+        text="Vertical Stabilizer",
+        color="#1F2933", side="right", fontsize=9.1,
     )
     scene.add_frameless_callout(
-        pt_3d=(0.62, -3.55, 0.24), xy_text_frac=(0.56, 0.14),
-        text="Swept Cambered Airfoil", color="#1F2933", ha="left", fontsize=9.2,
+        pt_3d=near_vortex_anchor,
+        text="Wingtip Vortex",
+        color="#245672", side="right", fontsize=9.1,
     )
     scene.add_frameless_callout(
-        pt_3d=(4.05, -5.16, 0.58), xy_text_frac=(0.68, 0.26),
-        text="Wingtip Vortex\nRoll-Up", color="#245672", ha="left", fontsize=9.1,
+        pt_3d=(0.72, -3.20, 0.16),
+        text="Swept Airfoil",
+        color="#1F2933", side="right", fontsize=9.1,
     )
 
     # 10. Clean Scalar Colorbar for Local Flow Speed Ratio
@@ -1512,7 +2231,7 @@ def build_3d_aircraft_aerodynamics_scene(
         cmap_name="mcm_aero_speed",
         vmin=v_min, vmax=v_max,
         label=r"Local Speed Ratio $V / V_\infty$",
-        rect=(0.885, 0.21, 0.022, 0.56),
+        rect=(0.865, 0.21, 0.022, 0.56),
         ticks=[0.90, 1.00, 1.15, 1.30, 1.40],
     )
 
@@ -1531,12 +2250,13 @@ def build_3d_furnace_cutaway_motion_scene(
     """Build a 600-DPI 3D quarter-cutaway thermal furnace with interior T(r,z) & convective motion."""
     scene = Scene3DBuilder(
         track="A",
-        figsize=(8.0, 5.45),
+        figsize=(8.2, 5.45),
         elev=21.0,
         azim=-46.0,
         show_axes=False,
-        axes_rect=(-0.03, 0.00, 0.74, 0.92),
+        axes_rect=(0.03, 0.00, 0.72, 0.92),
         zoom=1.18,
+        min_arrow_sep=0.048,
     )
     scene.set_title("3D Quarter-Cutaway Thermal Furnace & Internal Convective Circulation", y=0.96, fontsize=11.3)
 
@@ -1647,94 +2367,122 @@ def build_3d_furnace_cutaway_motion_scene(
             alpha=0.88, add_contours=True, contour_levels=5, contour_color="#26323E",
         )
 
-    # 4. Internal 3D Convective Circulation Streamlines & Swirling Thermal Plume
-    # 4a. Central helical rising thermal core plume ascending into the exhaust chimney
+    # 4. Uncluttered Internal 3D Convective Circulation (Zero Overlapping Arrows)
+    # 4a. Single bold gently swirling rising thermal core plume with 2 well-spaced upward cones
     t_core = np.linspace(0.0, 1.0, 120)
-    z_core = 0.18 + 5.26 * t_core
-    r_swirl = 0.19 * (1.0 - 0.30 * np.clip((z_core - 3.0) / 2.2, 0.0, 1.0))
-    th_sw = math.radians(-46.0) + 2.10 * math.pi * t_core
+    z_core = 0.22 + 4.74 * t_core
+    r_swirl = 0.13 * (1.0 - 0.55 * np.clip((z_core - 3.2) / 1.75, 0.0, 1.0))
+    th_sw = math.radians(-46.0) + 1.50 * math.pi * t_core
     x_c = r_swirl * np.cos(th_sw)
     y_c = r_swirl * np.sin(th_sw)
-    T_c = 1690.0 - 440.0 * t_core
+    T_c = 1690.0 - 420.0 * t_core
     scene.add_motion_streamline(
         x_c, y_c, z_core, values=T_c, cmap="mcm_convect_div",
-        lw=2.5, alpha=0.98, arrow_fracs=(0.24, 0.56, 0.86), arrow_len=0.33,
+        lw=2.45, alpha=0.98, arrow_fracs=(0.20, 0.70), arrow_len=0.30,
         vmin=780.0, vmax=1650.0, halo=True, zorder=9,
     )
+    plume_anchor = (
+        float(np.interp(0.89, t_core, x_c)),
+        float(np.interp(0.89, t_core, y_c)),
+        float(np.interp(0.89, t_core, z_core)),
+    )
 
-    # 4b. Twin symmetrical 3D toroidal convective recirculation cells flanking the open cutaway
-    for ang_l, sw_sign in ((-76.0, -1.0), (-16.0, 1.0)):
+    # 4b. Two wide, cleanly separated outer descending wall recirculation loops (1 symmetric cool cone each)
+    cone_avoid_pts = [
+        np.array([float(np.interp(0.20, t_core, x_c)), float(np.interp(0.20, t_core, y_c)), float(np.interp(0.20, t_core, z_core))]),
+        np.array([float(np.interp(0.70, t_core, x_c)), float(np.interp(0.70, t_core, y_c)), float(np.interp(0.70, t_core, z_core))]),
+    ]
+    recirc_anchor = (1.18, -0.30, 2.25)
+    for ang_l, sw_sign in ((-78.0, -1.0), (-14.0, 1.0)):
         a0 = math.radians(ang_l)
         s = np.linspace(0.0, 1.0, 110)
         th_loop = 2.0 * math.pi * (0.04 + 0.90 * s)
-        r_mid = 0.84
-        r_amp = 0.49
+        # Inner leg at r=0.58, outer descending leg at r=1.22 (~0.79 * r_inner), wide air gap from center plume
+        r_mid = 0.90
+        r_amp = 0.32
         z_mid = 1.66
-        z_amp = 1.24
+        z_amp = 1.16
         cs_t = np.cos(th_loop)
         sn_t = np.sin(th_loop)
         r_lp = r_mid - r_amp * np.sign(cs_t) * (np.abs(cs_t) ** 0.72)
         z_lp = z_mid + z_amp * np.sign(sn_t) * (np.abs(sn_t) ** 0.78)
-        az_lp = a0 + sw_sign * 0.12 * np.sin(th_loop)
+        az_lp = a0 + sw_sign * 0.08 * np.sin(th_loop)
         x_lp = r_lp * np.cos(az_lp)
         y_lp = r_lp * np.sin(az_lp)
-        # Buoyancy-consistent thermal polarity: hot rising inner core (cs_t > 0) -> cool descending outer wall (cs_t < 0)
-        T_lp = 1190.0 + 460.0 * cs_t - 90.0 * sn_t
+        T_lp = 1190.0 + 450.0 * cs_t - 90.0 * sn_t
         scene.add_motion_streamline(
             x_lp, y_lp, z_lp, values=T_lp, cmap="mcm_convect_div",
-            lw=2.25, alpha=0.96, arrow_fracs=(0.08, 0.48, 0.88), arrow_len=0.30,
+            lw=2.15, alpha=0.95, arrow_fracs=(0.44,), arrow_len=0.28,
             vmin=780.0, vmax=1650.0, halo=True, zorder=9,
         )
+        cone_avoid_pts.append(np.array([1.22 * math.cos(a0), 1.22 * math.sin(a0), z_mid + 0.30]))
+        if ang_l > -30.0:
+            # Exact point on upper-outer right loop shoulder cleanly above the downward teal cone
+            i_rc = 36
+            recirc_anchor = (float(x_lp[i_rc]), float(y_lp[i_rc]), float(z_lp[i_rc]))
 
-    # 5. Depth-Cued 3D Suspended Tracer Particles (refined size & density so arrows stay unobstructed)
-    rng = np.random.default_rng(17)
-    n_p = 22
-    p_z = rng.uniform(0.35, 4.45, n_p)
-    p_rmax = np.interp(p_z, z_shell, ri_shell * 0.76)
-    p_r = rng.uniform(0.10, 0.88, n_p) * p_rmax
-    p_ang = np.radians(rng.uniform(-80.0, -10.0, n_p))
-    pxs = p_r * np.cos(p_ang)
-    pys = p_r * np.sin(p_ang)
-    p_temp = 1660.0 - 540.0 * (p_r / np.maximum(p_rmax, 0.2)) - 95.0 * p_z
+    # 5. Sparse, Unobstructed Depth-Cued 3D Tracer Particles (Filtered Clear of Cones & Plume Axis)
+    rng = np.random.default_rng(31)
+    pxs_l, pys_l, pzs_l, pts_l = [], [], [], []
+    for _ in range(120):
+        if len(pxs_l) >= 12:
+            break
+        pz = float(rng.uniform(0.45, 3.65))
+        p_rmax = float(np.interp(pz, z_shell, ri_shell * 0.70))
+        pr = float(rng.uniform(0.32, 0.80)) * p_rmax
+        pang = math.radians(float(rng.uniform(-74.0, -18.0)))
+        px = pr * math.cos(pang)
+        py = pr * math.sin(pang)
+        cand = np.array([px, py, pz])
+        if pr >= 0.28 and all(float(np.linalg.norm(cand - ap)) >= 0.52 for ap in cone_avoid_pts):
+            pxs_l.append(px)
+            pys_l.append(py)
+            pzs_l.append(pz)
+            pts_l.append(float(np.clip(1650.0 - 520.0 * (pr / max(p_rmax, 0.2)) - 95.0 * pz, 700.0, 1700.0)))
     scene.add_3d_particles(
-        pxs, pys, p_z, values=np.clip(p_temp, 700.0, 1700.0),
-        cmap="mcm_thermal_matte", s=18.0, alpha=0.88, edgecolor="#3B2A22", zorder=10,
+        pxs_l, pys_l, pzs_l, values=pts_l,
+        cmap="mcm_thermal_matte", s=16.0, alpha=0.86, edgecolor="#3B2A22", zorder=10,
     )
 
-    # 6. Inlet Fuel/Air Vector & Upper Flue Exhaust Vector
+    # 6. Inlet Fuel/Air Vector & Upper Flue Exhaust Vector (Cleanly Exiting Above Rim)
     scene.add_force_vector(
-        origin=(3.38 * ux, 3.38 * uy, 0.58),
-        vec=(-0.82 * ux, -0.82 * uy, 0.0),
+        origin=(3.35 * ux, 3.35 * uy, 0.58),
+        vec=(-0.80 * ux, -0.80 * uy, 0.0),
         color="#18546B", lw=2.4, label="Fuel / Air Inlet",
-        label_offset=(1.28 * ux, 1.28 * uy, 0.48), arrow_ratio=0.30, fontsize=9.0,
+        label_offset=(1.28 * ux, 1.28 * uy, 0.44), arrow_ratio=0.30, fontsize=9.0,
     )
     scene.add_force_vector(
-        origin=(0.0, 0.0, 4.95),
-        vec=(0.0, 0.0, 0.92),
+        origin=(0.0, 0.0, 5.04),
+        vec=(0.0, 0.0, 0.94),
         color="#7A241C", lw=2.5, label="Exhaust Flue",
         label_offset=(0.0, 0.0, 0.30), arrow_ratio=0.28, fontsize=9.4,
     )
 
-    # 7. Calm Frameless Engineering Callouts (Zero Boxes, Generous Clearance From Colorbar)
+    # 7. Short, Crisp, Same-Side Horizontal-First Engineering Callouts
     scene.add_frameless_callout(
-        pt_3d=(0.0, -1.78, 3.05), xy_text_frac=(0.17, 0.75),
-        text="Refractory Wall\nCutaway", color="#1F2933", ha="right", fontsize=9.1,
+        pt_3d=(0.0, -1.78, 2.75),
+        text="Refractory Wall\nCutaway",
+        color="#1F2933", side="left", fontsize=9.1,
     )
     scene.add_frameless_callout(
-        pt_3d=(0.0, -1.24, 2.52), xy_text_frac=(0.16, 0.47),
-        text="Internal Field\n$T(r, z)$ Slice", color="#1F2933", ha="right", fontsize=9.1,
+        pt_3d=(0.0, -1.16, 1.38),
+        text="Internal Field\n$T(r, z)$ Slice",
+        color="#1F2933", side="left", fontsize=9.1,
     )
     scene.add_frameless_callout(
-        pt_3d=(0.14, -0.18, 3.35), xy_text_frac=(0.61, 0.77),
-        text="Rising Thermal\nCore Plume", color="#7A241C", ha="left", fontsize=9.1,
+        pt_3d=plume_anchor,
+        text="Rising Thermal\nPlume",
+        color="#7A241C", side="right", fontsize=9.1,
     )
     scene.add_frameless_callout(
-        pt_3d=(1.28, -0.37, 1.78), xy_text_frac=(0.62, 0.51),
-        text="Wall Recirculation\n(Cooler Downflow)", color="#18546B", ha="left", fontsize=9.1,
+        pt_3d=recirc_anchor,
+        text="Wall Recirculation",
+        color="#18546B", side="right", fontsize=9.1,
     )
     scene.add_frameless_callout(
-        pt_3d=(0.45, -0.45, 0.14), xy_text_frac=(0.62, 0.14),
-        text="Heated Hearth &\nBurner Zone", color="#6E3024", ha="left", fontsize=9.1,
+        pt_3d=(0.98, -0.20, 0.04),
+        text="Heated Hearth Zone",
+        color="#6E3024", side="right", fontsize=9.1,
     )
 
     # 8. Matte Temperature Colorbar
@@ -1742,11 +2490,11 @@ def build_3d_furnace_cutaway_motion_scene(
         cmap_name="mcm_thermal_matte",
         vmin=650.0, vmax=1720.0,
         label="Gas Temperature $T$ (K)",
-        rect=(0.875, 0.20, 0.024, 0.57),
+        rect=(0.848, 0.20, 0.024, 0.57),
         ticks=[700, 950, 1200, 1450, 1700],
     )
 
-    scene.set_bounds(xlim=(-2.80, 3.65), ylim=(-2.80, 2.80), zlim=(-0.48, 6.20))
+    scene.set_bounds(xlim=(-2.80, 3.65), ylim=(-2.80, 2.80), zlim=(-0.48, 6.28))
     return scene.save(out_png, dpi=dpi, export_editable=export_editable)
 
 

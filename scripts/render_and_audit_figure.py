@@ -365,6 +365,95 @@ def audit_svg_font_floor_fast(svg_path: str, print_cm: float = 15.8, min_print_p
     return (round(min_pt, 2) if min_pt < 999.0 else 0.0), None
 
 
+def _segments_strictly_cross(
+    a1: Tuple[float, float], a2: Tuple[float, float],
+    b1: Tuple[float, float], b2: Tuple[float, float],
+) -> bool:
+    """Return True if two 2D segments intersect strictly in their interiors (0.05 < t, u < 0.95)."""
+    dax, day = a2[0] - a1[0], a2[1] - a1[1]
+    dbx, dby = b2[0] - b1[0], b2[1] - b1[1]
+    denom = dax * dby - day * dbx
+    if abs(denom) < 1e-9:
+        return False
+    rx, ry = b1[0] - a1[0], b1[1] - a1[1]
+    t = (rx * dby - ry * dbx) / denom
+    u = (rx * day - ry * dax) / denom
+    return (0.05 < t < 0.95) and (0.05 < u < 0.95)
+
+
+def _arrow_polyline(pts: List[Tuple[float, float]], is_curved: bool) -> List[Tuple[float, float]]:
+    if not is_curved or len(pts) < 3:
+        return pts
+    out: List[Tuple[float, float]] = []
+    steps = 16
+    if len(pts) == 3:
+        p0, p1, p2 = pts
+        for k in range(steps + 1):
+            t = k / float(steps)
+            mt = 1.0 - t
+            out.append((mt * mt * p0[0] + 2.0 * mt * t * p1[0] + t * t * p2[0],
+                        mt * mt * p0[1] + 2.0 * mt * t * p1[1] + t * t * p2[1]))
+        return out
+    if len(pts) == 4:
+        p0, p1, p2, p3 = pts
+        for k in range(steps + 1):
+            t = k / float(steps)
+            mt = 1.0 - t
+            out.append((mt**3 * p0[0] + 3.0 * mt**2 * t * p1[0] + 3.0 * mt * t**2 * p2[0] + t**3 * p3[0],
+                        mt**3 * p0[1] + 3.0 * mt**2 * t * p1[1] + 3.0 * mt * t**2 * p2[1] + t**3 * p3[1]))
+        return out
+    return pts
+
+
+def _polyline_segments(poly: List[Tuple[float, float]]) -> List[Tuple[Tuple[float, float], Tuple[float, float], float, float, float]]:
+    segs: List[Tuple[Tuple[float, float], Tuple[float, float], float, float, float]] = []
+    for a, b in zip(poly[:-1], poly[1:]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        seg_len = math.hypot(dx, dy)
+        if seg_len > 1e-6:
+            segs.append((a, b, dx / seg_len, dy / seg_len, seg_len))
+    return segs
+
+
+def _sample_polyline_fracs(
+    segs: List[Tuple[Tuple[float, float], Tuple[float, float], float, float, float]],
+    total_len: float,
+    fracs: List[float],
+) -> List[Tuple[float, float, float, float]]:
+    if not segs or total_len <= 1e-6:
+        return []
+    out: List[Tuple[float, float, float, float]] = []
+    for f in fracs:
+        target = f * total_len
+        acc = 0.0
+        for a, b, ux, uy, sl in segs:
+            if acc + sl >= target or a == segs[-1][0]:
+                rem = max(0.0, min(sl, target - acc))
+                out.append((a[0] + ux * rem, a[1] + uy * rem, ux, uy))
+                break
+            acc += sl
+    return out
+
+
+def _point_strictly_inside_node(
+    px: float, py: float, sk: str,
+    nx: float, ny: float, nw: float, nh: float,
+    extra: object, inset: float = 3.0,
+) -> bool:
+    if sk == "circle":
+        cx, cy, r = extra  # type: ignore[misc]
+        return r > inset and math.hypot(px - cx, py - cy) <= (r - inset)
+    if sk == "ellipse":
+        cx, cy, rx, ry = extra  # type: ignore[misc]
+        if rx <= inset or ry <= inset:
+            return False
+        return ((px - cx) / (rx - inset)) ** 2 + ((py - cy) / (ry - inset)) ** 2 <= 1.0
+    if sk == "polygon":
+        pts = extra  # type: ignore[assignment]
+        return _point_in_polygon(px, py, pts) and _dist_pt_to_polygon_border(px, py, pts) >= inset
+    return (nx + inset <= px <= nx + nw - inset) and (ny + inset <= py <= ny + nh - inset)
+
+
 def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_words: int = 4) -> Dict[str, List[str]]:
     if "matplotlib" in svg_content[:1500].lower():
         return {}
@@ -391,6 +480,10 @@ def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_w
         "decorative_placeholder_icon": [],
         "undefined_markers": [],
         "arrow_pileup": [],
+        "jammed_short_arrow": [],
+        "arrow_overlap": [],
+        "arrow_grazes_border": [],
+        "leader_crossing": [],
     }
     defined_markers = set()
     for el in root.iter():
@@ -404,8 +497,10 @@ def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_w
     shapes = []           # (kind, x, y, w, h, cx, cy, r, extra)
     zones = []            # (x, y, w, h)
     func_nodes = []       # (id_or_label, x, y, w, h)
+    grazing_nodes = []    # (id_or_label, shape_kind, x, y, w, h, extra) — non-container functional nodes
     icon_nodes = []       # (id_or_label, cx, cy, r)
     arrows = []           # (p1, p2, all_pts, is_curved, is_dashed)
+    leaders: List[List[Tuple[float, float]]] = []
 
     def _parse_path_pts(d_str: str) -> Tuple[List[Tuple[float, float]], bool]:
         is_curved = bool(re.search(r"[QqCcAaSsTt]", d_str))
@@ -471,7 +566,9 @@ def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_w
                 bw, bh = max_x - min_x, max_y - min_y
                 shapes.append(("rect", min_x, min_y, bw, bh, min_x + bw / 2.0, min_y + bh / 2.0, 0.0, None))
                 if bw >= 36.0 and bh >= 24.0:
-                    func_nodes.append((gid or f"cyl@{int(min_x)},{int(min_y)}", min_x, min_y, bw, bh))
+                    cid = gid or f"cyl@{int(min_x)},{int(min_y)}"
+                    func_nodes.append((cid, min_x, min_y, bw, bh))
+                    grazing_nodes.append((cid, "rect", min_x, min_y, bw, bh, None))
         elif tag == "rect" and not is_graphic:
             try:
                 x = float(elem.attrib.get("x", "0"))
@@ -487,7 +584,9 @@ def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_w
                         zones.append((x, y, w, h))
                     elif dkind in ("node", "data_stack", "micro", "stadium", ""):
                         if w >= 40 and h >= 28 and elem.attrib.get("data-role", "") not in ("legend", "banner"):
-                            func_nodes.append((elem.attrib.get("id", gid or f"rect@{int(x)},{int(y)}"), x, y, w, h))
+                            rid = elem.attrib.get("id", gid or f"rect@{int(x)},{int(y)}")
+                            func_nodes.append((rid, x, y, w, h))
+                            grazing_nodes.append((rid, "rect", x, y, w, h, None))
                     if rx >= 10.0 and h <= 56.0:
                         if dkind == "stadium":
                             stadium_rect_count += 1
@@ -514,7 +613,9 @@ def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_w
                     if dkind == "icon":
                         icon_nodes.append((elem.attrib.get("id", gid or f"icon@{int(cx)},{int(cy)}"), cx, cy, r))
                     if dkind in ("circle", "icon", ""):
-                        func_nodes.append((elem.attrib.get("id", gid or f"circ@{int(cx)},{int(cy)}"), cx - r, cy - r, 2 * r, 2 * r))
+                        cid = elem.attrib.get("id", gid or f"circ@{int(cx)},{int(cy)}")
+                        func_nodes.append((cid, cx - r, cy - r, 2 * r, 2 * r))
+                        grazing_nodes.append((cid, "circle", cx - r, cy - r, 2 * r, 2 * r, (cx, cy, r)))
             except ValueError:
                 pass
         elif tag == "ellipse" and not is_graphic:
@@ -528,7 +629,9 @@ def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_w
                 if (rx >= 18.0 and ry >= 12.0
                         and dkind not in ("zone", "banner", "iso_side", "cylinder", "callout_note")
                         and elem.attrib.get("data-role", "") not in ("legend", "banner", "graphic")):
-                    func_nodes.append((elem.attrib.get("id", gid or f"ell@{int(cx)},{int(cy)}"), cx - rx, cy - ry, 2 * rx, 2 * ry))
+                    eid = elem.attrib.get("id", gid or f"ell@{int(cx)},{int(cy)}")
+                    func_nodes.append((eid, cx - rx, cy - ry, 2 * rx, 2 * ry))
+                    grazing_nodes.append((eid, "ellipse", cx - rx, cy - ry, 2 * rx, 2 * ry, (cx, cy, rx, ry)))
             except ValueError:
                 pass
         elif tag == "polygon" and not is_graphic:
@@ -546,7 +649,21 @@ def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_w
                 if (bw >= 36.0 and bh >= 24.0
                         and poly_dk not in ("zone", "banner", "chevron", "iso_side", "iso_prism", "callout_note")
                         and poly_role not in ("legend", "banner", "graphic")):
-                    func_nodes.append((elem.attrib.get("id", gid or f"poly@{int(bx)},{int(by)}"), bx, by, bw, bh))
+                    pid = elem.attrib.get("id", gid or f"poly@{int(bx)},{int(by)}")
+                    func_nodes.append((pid, bx, by, bw, bh))
+                    if poly_dk != "iso_slab":
+                        grazing_nodes.append((pid, "polygon", bx, by, bw, bh, pts))
+        elif tag == "line" and elem.attrib.get("data-role") == "leader":
+            try:
+                lp1 = (float(elem.attrib.get("x1", "0")), float(elem.attrib.get("y1", "0")))
+                lp2 = (float(elem.attrib.get("x2", "0")), float(elem.attrib.get("y2", "0")))
+                leaders.append([lp1, lp2])
+            except ValueError:
+                pass
+        elif tag == "path" and elem.attrib.get("data-role") == "leader":
+            lpts, _ = _parse_path_pts(elem.attrib.get("d", ""))
+            if len(lpts) >= 2:
+                leaders.append(lpts)
         elif tag == "path" and elem.attrib.get("marker-end") and elem.attrib.get("data-role") not in ("axis", "leader"):
             d_str = elem.attrib.get("d", "")
             pts, is_curved = _parse_path_pts(d_str)
@@ -568,7 +685,9 @@ def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_w
                 if dkind == "stadium":
                     shapes.append(("stadium", bx, by, bw, bh, bx + bw / 2.0, by + bh / 2.0, 0.0, None))
                     if bw >= 36.0 and bh >= 24.0:
-                        func_nodes.append((elem.attrib.get("id", gid or f"stad@{int(bx)},{int(by)}"), bx, by, bw, bh))
+                        sid = elem.attrib.get("id", gid or f"stad@{int(bx)},{int(by)}")
+                        func_nodes.append((sid, bx, by, bw, bh))
+                        grazing_nodes.append((sid, "rect", bx, by, bw, bh, None))
                 else:
                     shapes.append(("rect", bx, by, bw, bh, bx + bw / 2.0, by + bh / 2.0, 0.0, None))
         elif tag == "line" and elem.attrib.get("marker-end") and elem.attrib.get("data-role") not in ("axis", "leader"):
@@ -708,6 +827,92 @@ def audit_svg_static(svg_content: str, max_words_per_node: int = 12, max_arrow_w
                 cx = sum(end_pts[k][0] for k in comp) / len(comp)
                 cy = sum(end_pts[k][1] for k in comp) / len(comp)
                 issues["arrow_pileup"].append(f"{len(comp)} arrows terminate within 10px near ({int(cx)},{int(cy)})")
+
+    # Implicit anti-jam & anti-overlap geometry gates for schematic arrows and callout leaders
+    if arrows:
+        arrow_geom = []
+        fracs_9 = [0.10 * k for k in range(1, 10)]
+        fracs_5 = [0.22, 0.38, 0.50, 0.62, 0.78]
+        for p1, p2, all_pts, is_curved, _ in arrows:
+            poly = _arrow_polyline(all_pts, is_curved)
+            segs = _polyline_segments(poly)
+            tot_len = sum(s[4] for s in segs)
+            # 1. Jammed short arrow gate (< 18.0 px total connector path length)
+            if tot_len < 18.0:
+                issues["jammed_short_arrow"].append(
+                    f"len={tot_len:.1f}px ({int(p1[0])},{int(p1[1])}->{int(p2[0])},{int(p2[1])})"
+                )
+            samples_9 = _sample_polyline_fracs(segs, tot_len, fracs_9)
+            end_dir = (segs[-1][2], segs[-1][3]) if segs else (0.0, 0.0)
+            arrow_geom.append((p1, p2, is_curved, segs, tot_len, samples_9, end_dir))
+
+            # 3. Arrow grazes / cuts strictly inside an unrelated non-container functional node
+            if (not is_curved) and grazing_nodes and segs:
+                samples_5 = _sample_polyline_fracs(segs, tot_len, fracs_5)
+                for nid, sk, nx, ny, nw, nh, extra in grazing_nodes:
+                    if (_dist_pt_to_bbox(p1[0], p1[1], nx, ny, nw, nh) <= 20.0 or
+                            _dist_pt_to_bbox(p2[0], p2[1], nx, ny, nw, nh) <= 20.0):
+                        continue
+                    inside_hits = sum(
+                        1 for (px, py, _, _) in samples_5
+                        if _point_strictly_inside_node(px, py, sk, nx, ny, nw, nh, extra, inset=3.0)
+                    )
+                    if inside_hits >= 2:
+                        issues["arrow_grazes_border"].append(
+                            f"arrow({int(p1[0])},{int(p1[1])}->{int(p2[0])},{int(p2[1])}) cuts {nid}"
+                        )
+                        break
+
+        # 2. Arrow-to-arrow shaft coincidence or overlapping arrowhead termination gate
+        n_ar = len(arrow_geom)
+        for i in range(n_ar):
+            p1_i, p2_i, _, segs_i, len_i, samp_i, dir_i = arrow_geom[i]
+            if not segs_i:
+                continue
+            for j in range(i + 1, n_ar):
+                p1_j, p2_j, _, segs_j, len_j, samp_j, dir_j = arrow_geom[j]
+                if not segs_j:
+                    continue
+                shorter_samps, other_segs = (samp_i, segs_j) if len_i <= len_j else (samp_j, segs_i)
+                coinc_hits = 0
+                for px, py, ux, uy in shorter_samps:
+                    best_d = 9999.0
+                    best_dot = 0.0
+                    for a_pt, b_pt, oux, ouy, _ in other_segs:
+                        d = _dist_pt_to_segment(px, py, a_pt[0], a_pt[1], b_pt[0], b_pt[1])
+                        if d < best_d:
+                            best_d = d
+                            best_dot = abs(ux * oux + uy * ouy)
+                    if best_d < 4.5 and best_dot > 0.85:
+                        coinc_hits += 1
+                if coinc_hits >= 3:
+                    issues["arrow_overlap"].append(
+                        f"coincident shafts ({int(p1_i[0])},{int(p1_i[1])}->{int(p2_i[0])},{int(p2_i[1])}) & "
+                        f"({int(p1_j[0])},{int(p1_j[1])}->{int(p2_j[0])},{int(p2_j[1])})"
+                    )
+                    continue
+                end_dist = math.hypot(p2_i[0] - p2_j[0], p2_i[1] - p2_j[1])
+                dot_end = dir_i[0] * dir_j[0] + dir_i[1] * dir_j[1]
+                if end_dist < 9.0 and dot_end > 0.70:
+                    issues["arrow_overlap"].append(
+                        f"overlapping tips ({int(p2_i[0])},{int(p2_i[1])}) dist={end_dist:.1f}px"
+                    )
+
+    # 4. Callout pointer crossing gate (strict interior intersection between distinct data-role="leader" lines/paths)
+    if len(leaders) >= 2:
+        for i in range(len(leaders)):
+            for j in range(i + 1, len(leaders)):
+                crossed = False
+                for a1, a2 in zip(leaders[i][:-1], leaders[i][1:]):
+                    for b1, b2 in zip(leaders[j][:-1], leaders[j][1:]):
+                        if _segments_strictly_cross(a1, a2, b1, b2):
+                            mx = int(0.5 * (a1[0] + a2[0]))
+                            my = int(0.5 * (a1[1] + a2[1]))
+                            issues["leader_crossing"].append(f"leader_{i} x leader_{j} near ({mx},{my})")
+                            crossed = True
+                            break
+                    if crossed:
+                        break
 
     return issues
 
